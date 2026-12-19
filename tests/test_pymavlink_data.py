@@ -1,5 +1,6 @@
 """Tests for pymavlink_data.py single-pass message collection."""
 
+import collections
 import time
 import math
 import threading
@@ -90,6 +91,7 @@ def make_collector(messages):
     collector._last_heartbeat_time = time.time()
     collector._prefer_global_pos = False
     collector._last_cog = 0.0
+    collector._nav_buffer = collections.deque(maxlen=50)
     collector.collection_rate_hz = 5.0
     collector._collection_running = False
     collector._collection_thread = None
@@ -211,6 +213,43 @@ class TestIsConnected:
         collector._collect_all_data()
         gps = collector.get_gps_data()
         assert gps['lat'] == pytest.approx(45.0)
+
+
+class TestNavBuffer:
+    def test_buffer_populated_after_drain(self):
+        collector = make_collector([make_global_position_int(), make_attitude()])
+        collector._collect_all_data()
+        assert len(collector._nav_buffer) >= 1
+
+    def test_buffer_maxlen_enforced(self):
+        collector = make_collector([])
+        for _ in range(60):
+            collector.mav = MockMavConnection([make_global_position_int(), make_attitude()])
+            collector._collect_all_data()
+        assert len(collector._nav_buffer) <= 50
+
+    def test_nearest_timestamp_selection(self):
+        """Nav sample closest in monotonic time is returned."""
+        collector = make_collector([])
+        import collections as _collections
+        collector._nav_buffer = _collections.deque(maxlen=50)
+        for i, mono in enumerate([10.0, 10.2, 10.4]):
+            collector._nav_buffer.append({
+                'gps': {'lat': float(i), 'lon': 0.0, 'alt': 0.0, 'heading': 0.0,
+                        'heading_valid': False, 'speed': 0.0, 'course': 0.0, 'timestamp': mono},
+                'attitude': {'roll': 0.0, 'pitch': 0.0, 'yaw': 0.0, 'timestamp': mono},
+                'mono': mono, 'wall': mono + 1000.0,
+            })
+        result = collector.get_nav_for_ping(10.15)
+        assert result['gps']['lat'] == pytest.approx(1.0), "Should pick sample at mono=10.2"
+
+    def test_empty_buffer_returns_latest(self):
+        """RF1: Empty buffer must return latest cached, not crash."""
+        collector = make_collector([make_global_position_int(lat=450000000)])
+        collector._collect_all_data()
+        collector._nav_buffer.clear()
+        result = collector.get_nav_for_ping(99.0)
+        assert result['gps']['lat'] == pytest.approx(45.0)
 
 
 class TestCombinedData:

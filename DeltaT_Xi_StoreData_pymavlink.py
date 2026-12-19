@@ -407,8 +407,10 @@ class DeltaTXiStoreData:
             return
 
         try:
-            # Récupérer les données combinées depuis le cache thread-safe
-            combined_data = self.pymavlink_collector.get_combined_data()
+            if hasattr(self, '_ping_mono'):
+                combined_data = self.pymavlink_collector.get_nav_for_ping(self._ping_mono)
+            else:
+                combined_data = self.pymavlink_collector.get_combined_data()
             
             if combined_data:
                 gps_data = combined_data['gps']
@@ -836,9 +838,10 @@ class DeltaTXiStoreData:
                                 self.gui_instance.log_message(f"Données IMXU reçues: packet {self.recv_packet_number}")
                 
                 if self.recv_packet_number >= self.max_packet_number:
+                    self._ping_mono = time.monotonic()
                     self.calc_period()
                     self.total_raw_sonar_packets = self.raw_sonar_packets_ctr
-                    
+
                     if self.record_file_open:
                         self.write_ping_to_file()
                         
@@ -925,9 +928,10 @@ class DeltaTXiStoreData:
                             print(f"Données IMXU reçues: packet {self.recv_packet_number}")
                 
                 if self.recv_packet_number >= self.max_packet_number:
+                    self._ping_mono = time.monotonic()
                     self.calc_period()
                     self.total_raw_sonar_packets = self.raw_sonar_packets_ctr
-                    
+
                     if self.record_file_open:
                         self.write_ping_to_file()
                     

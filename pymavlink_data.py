@@ -4,6 +4,7 @@ pymavlink_data.py - Module pour récupérer les données GPS et IMU via pymavlin
 Alternative à mavlink2rest
 """
 
+import collections
 import time
 import math
 import threading
@@ -40,6 +41,7 @@ class PymavlinkDataCollector:
         self._last_heartbeat_time = 0.0
         self._prefer_global_pos = False
         self._last_cog = 0.0
+        self._nav_buffer = collections.deque(maxlen=50)
         
         # Thread de collecte continue
         self._collection_thread = None
@@ -219,6 +221,38 @@ class PymavlinkDataCollector:
         if cog_updated and self._prefer_global_pos:
             with self._data_lock:
                 self.last_gps_data['course'] = self._last_cog
+
+        with self._data_lock:
+            if self.last_gps_data or self.last_attitude_data:
+                self._nav_buffer.append({
+                    'gps': dict(self.last_gps_data) if self.last_gps_data else {},
+                    'attitude': dict(self.last_attitude_data) if self.last_attitude_data else {},
+                    'mono': time.monotonic(),
+                    'wall': time.time(),
+                })
+
+    def get_nav_for_ping(self, ping_mono: float) -> Dict[str, Any]:
+        """Return the nav snapshot nearest to ping_mono (monotonic clock)."""
+        with self._data_lock:
+            if self._nav_buffer:
+                best = min(self._nav_buffer, key=lambda e: abs(e['mono'] - ping_mono))
+            else:
+                now = time.time()
+                best = {
+                    'gps': dict(self.last_gps_data) if self.last_gps_data else {},
+                    'attitude': dict(self.last_attitude_data) if self.last_attitude_data else {},
+                    'mono': time.monotonic(),
+                    'wall': now,
+                }
+            now = time.time()
+            gps_ts = best['gps'].get('timestamp', 0.0)
+            att_ts = best['attitude'].get('timestamp', 0.0)
+            return {
+                'gps': best['gps'],
+                'attitude': best['attitude'],
+                'gps_age': now - gps_ts if gps_ts else float('inf'),
+                'attitude_age': now - att_ts if att_ts else float('inf'),
+            }
 
     def get_gps_data(self) -> Optional[Dict[str, float]]:
         """Récupère les dernières données GPS collectées"""
