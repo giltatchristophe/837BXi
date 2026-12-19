@@ -160,20 +160,23 @@ def encode_speed(speed_kn: float) -> int:
 
 def inject_nav_into_ping(
     ping_data: bytearray,
-    heading_deg: float, h_valid: bool,
-    pitch_deg: float, p_valid: bool,
-    roll_deg: float, r_valid: bool,
-    speed_kn: float, course_deg: float,
-    sv_mps: float, sv_valid: bool,
-    heave_m: float,
-    ext_flags: int,
-    ext_heading: float, ext_pitch: float, ext_roll: float,
+    heading_deg=None,
+    pitch_deg=None,
+    roll_deg=None,
+    speed_kn: float = 0.0, course_deg: float = 0.0,
+    sv_mps: float = 1500.0, sv_valid: bool = True,
+    heave_m: float = 0.0,
+    ext_flags: int = 0,
+    ext_heading=None, ext_pitch=None, ext_roll=None,
 ) -> None:
     ping_data[61] = encode_speed(speed_kn)
     struct.pack_into('>H', ping_data, 62, int(round(course_deg * 10)) % 3600)
-    struct.pack_into('>H', ping_data, 64, encode_pitch_roll(pitch_deg, p_valid))
-    struct.pack_into('>H', ping_data, 66, encode_pitch_roll(roll_deg, r_valid))
-    struct.pack_into('>H', ping_data, 68, encode_heading(heading_deg, h_valid))
+    if pitch_deg is not None:
+        struct.pack_into('>H', ping_data, 64, encode_pitch_roll(pitch_deg, True))
+    if roll_deg is not None:
+        struct.pack_into('>H', ping_data, 66, encode_pitch_roll(roll_deg, True))
+    if heading_deg is not None:
+        struct.pack_into('>H', ping_data, 68, encode_heading(heading_deg, True))
 
     sv_enc = int(round(sv_mps * 10))
     sv_enc = max(0, min(sv_enc, 0x7FFF))
@@ -181,6 +184,9 @@ def inject_nav_into_ping(
 
     struct.pack_into('<f', ping_data, 128, heave_m)
     ping_data[137] = ext_flags
-    struct.pack_into('<f', ping_data, 138, ext_pitch)
-    struct.pack_into('<f', ping_data, 142, ext_roll)
-    struct.pack_into('<f', ping_data, 146, ext_heading)
+    if ext_pitch is not None:
+        struct.pack_into('<f', ping_data, 138, ext_pitch)
+    if ext_roll is not None:
+        struct.pack_into('<f', ping_data, 142, ext_roll)
+    if ext_heading is not None:
+        struct.pack_into('<f', ping_data, 146, ext_heading)
