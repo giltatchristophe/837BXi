@@ -9,6 +9,7 @@ v1.01 - Interface graphique initiale
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
+import logging
 import threading
 import time
 import os
@@ -29,6 +30,24 @@ except ImportError:
         print("Erreur: Aucun module DeltaT_Xi_StoreData trouvé")
         sys.exit(1)
 
+class TkLogHandler(logging.Handler):
+    """Routes log records to a Tk ScrolledText widget via root.after."""
+
+    def __init__(self, text_widget: scrolledtext.ScrolledText, root: tk.Tk):
+        super().__init__()
+        self._text = text_widget
+        self._root = root
+        self.setFormatter(logging.Formatter('[%(asctime)s] %(message)s', datefmt='%H:%M:%S'))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = self.format(record) + '\n'
+        self._root.after(0, self._append, msg)
+
+    def _append(self, msg: str) -> None:
+        self._text.insert(tk.END, msg)
+        self._text.see(tk.END)
+
+
 class DeltaTXiGUI:
     def __init__(self, root):
         self.root = root
@@ -40,6 +59,8 @@ class DeltaTXiGUI:
         self.sonar = None
         self.is_running = False
         self.thread = None
+        self.stop_event = None
+        self._log_handler = None
         
         # Variables tkinter
         self.ip_var = tk.StringVar(value="192.168.0.2")
@@ -59,9 +80,8 @@ class DeltaTXiGUI:
         # Charger la configuration
         self.load_config()
         
-        # Démarrer le thread de mise à jour
-        self.update_thread = threading.Thread(target=self.update_status, daemon=True)
-        self.update_thread.start()
+        # Start Tk timer-based status polling
+        self._poll_status()
 
     def setup_styles(self):
         """Configure les styles de l'interface"""
@@ -242,36 +262,59 @@ class DeltaTXiGUI:
         self.log_text.insert(tk.END, message)
         self.log_text.see(tk.END)
 
-    def update_status(self):
-        """Met à jour le statut en continu"""
-        while True:
-            if self.is_running and self.sonar:
-                # Mettre à jour le statut de la connexion sonar
-                if hasattr(self.sonar, 'sock') and self.sonar.sock:
-                    self.root.after(0, lambda: self.connection_label.config(text="Sonar connecté"))
-                else:
-                    self.root.after(0, lambda: self.connection_label.config(text="Sonar non connecté"))
-                
-                # Mettre à jour le statut MAVLink
-                if self.enable_mavlink_var.get() and hasattr(self.sonar, 'pymavlink_collector'):
-                    if self.sonar.pymavlink_collector and self.sonar.pymavlink_collector.is_connected():
-                        self.root.after(0, lambda: self.mavlink_status_label.config(
-                            text="MAVLink actif", style='StatusGood.TLabel'))
-                    else:
-                        self.root.after(0, lambda: self.mavlink_status_label.config(
-                            text="MAVLink inactif", style='StatusError.TLabel'))
+    def _poll_status(self):
+        """Poll acquisition status via Tk timer — no extra thread needed."""
+        if self.is_running and self.sonar:
+            status = getattr(self.sonar, '_status', {})
+            if status.get('connected'):
+                self.connection_label.config(text="Sonar connecté")
+                ping = status.get('ping_number', 0)
+                fsize = status.get('file_size', 0)
+                self.acquisition_label.config(
+                    text=f"Ping #{ping} — {fsize / (1024 * 1024):.1f} MB")
             else:
-                self.root.after(0, lambda: self.connection_label.config(text="Non connecté"))
-            
-            time.sleep(1)
+                self.connection_label.config(text="Reconnexion...")
+
+            if self.enable_mavlink_var.get() and hasattr(self.sonar, 'pymavlink_collector'):
+                if self.sonar.pymavlink_collector and self.sonar.pymavlink_collector.is_connected():
+                    self.mavlink_status_label.config(text="MAVLink actif", style='StatusGood.TLabel')
+                else:
+                    self.mavlink_status_label.config(text="MAVLink inactif", style='StatusError.TLabel')
+
+            if self.thread and not self.thread.is_alive():
+                self._on_acquisition_finished()
+        else:
+            self.connection_label.config(text="Non connecté")
+
+        self.root.after(1000, self._poll_status)
+
+    def _on_acquisition_finished(self):
+        """Called by _poll_status when the acquisition thread has ended."""
+        self.is_running = False
+        self.start_button.config(state=tk.NORMAL)
+        self.stop_button.config(state=tk.DISABLED)
+        self.acquisition_label.config(text="Arrêtée")
+        self.connection_label.config(text="Non connecté")
+        self._detach_log_handler()
+        self.log_message("Acquisition terminée")
+
+    def _attach_log_handler(self):
+        logger = logging.getLogger('cosma.acquisition')
+        self._log_handler = TkLogHandler(self.log_text, self.root)
+        logger.addHandler(self._log_handler)
+        logger.setLevel(logging.INFO)
+
+    def _detach_log_handler(self):
+        if self._log_handler:
+            logging.getLogger('cosma.acquisition').removeHandler(self._log_handler)
+            self._log_handler = None
 
     def start_acquisition(self):
         """Démarre l'acquisition"""
         if self.is_running:
             return
-        
+
         try:
-            # Créer l'instance sonar
             self.sonar = DeltaTXiStoreData(
                 ip_addr=self.ip_var.get(),
                 port=int(self.port_var.get()),
@@ -280,61 +323,49 @@ class DeltaTXiGUI:
                 mavlink_connection=self.mavlink_connection_var.get(),
                 enable_mavlink=self.enable_mavlink_var.get()
             )
-            
-            # Démarrer l'acquisition dans un thread
+
+            work_dir = self.export_path_var.get()
+            Path(work_dir).mkdir(parents=True, exist_ok=True)
+
+            self.stop_event = threading.Event()
+            self._attach_log_handler()
+
             self.is_running = True
-            self.thread = threading.Thread(target=self.acquisition_thread, daemon=True)
+            self.thread = threading.Thread(
+                target=self.sonar._acquisition_loop,
+                args=(self.stop_event, work_dir))
             self.thread.start()
-            
-            # Mettre à jour l'interface
+
             self.start_button.config(state=tk.DISABLED)
             self.stop_button.config(state=tk.NORMAL)
             self.acquisition_label.config(text="En cours...")
-            
             self.log_message("Acquisition démarrée")
-            
+
         except Exception as e:
             messagebox.showerror("Erreur", f"Erreur lors du démarrage: {e}")
             self.log_message(f"Erreur: {e}")
 
     def stop_acquisition(self):
-        """Arrête l'acquisition"""
+        """Arrête l'acquisition — the acquisition loop owns file lifecycle."""
         if not self.is_running:
             return
-        
+
+        if self.stop_event:
+            self.stop_event.set()
+
+        if self.thread:
+            self.thread.join(timeout=10)
+
         self.is_running = False
-        
-        # Arrêter le sonar
-        if self.sonar:
-            try:
-                # Fermer le fichier d'enregistrement
-                if hasattr(self.sonar, 'close_record_file'):
-                    self.sonar.close_record_file()
-            except Exception as e:
-                self.log_message(f"Erreur lors de l'arrêt: {e}")
-        
-        # Mettre à jour l'interface
+        self._detach_log_handler()
+
         self.start_button.config(state=tk.NORMAL)
         self.stop_button.config(state=tk.DISABLED)
         self.acquisition_label.config(text="Arrêtée")
         self.connection_label.config(text="Non connecté")
-        
         self.log_message("Acquisition arrêtée")
 
-    def acquisition_thread(self):
-        """Thread d'acquisition"""
-        try:
-            # Changer le répertoire de travail
-            os.chdir(self.export_path_var.get())
-            
-            # Lancer l'acquisition
-            self.sonar.run_with_gui(self)
-            
-        except Exception as e:
-            self.log_message(f"Erreur dans le thread d'acquisition: {e}")
-            self.root.after(0, lambda: self.stop_acquisition())
-
-    def load_config(self):
+def load_config(self):
         """Charge la configuration depuis le fichier INI"""
         config_file = "DeltaT_Xi_GUI.ini"
         if os.path.exists(config_file):

@@ -901,23 +901,6 @@ class DeltaTXiStoreData:
             self.write_ini_file()
             logger.info("Acquisition stopped.")
 
-    def run_with_gui(self, gui_instance):
-        """Transitional bridge: monitors gui_instance.is_running, delegates to _acquisition_loop."""
-        self.gui_instance = gui_instance
-        stop = threading.Event()
-
-        def _watch_gui():
-            while not stop.is_set():
-                if not gui_instance.is_running:
-                    stop.set()
-                    return
-                time.sleep(0.1)
-
-        watcher = threading.Thread(target=_watch_gui, daemon=True)
-        watcher.start()
-        self._acquisition_loop(stop, os.getcwd())
-        gui_instance.log_message("Acquisition terminée")
-
     def run(self):
         """CLI entry point — delegates to _acquisition_loop."""
         stop = threading.Event()
