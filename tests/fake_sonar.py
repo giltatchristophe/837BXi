@@ -20,11 +20,30 @@ class FakeSonar:
         self._done = threading.Event()
         self._pings = 0
         self._partial_transactions = None
+        self._drop_after_transactions = None
+        self._srv_closed = False
 
-    def start(self, pings=1, partial_transactions=None):
+    def start(self, pings=1, partial_transactions=None, drop_after_transactions=None):
         self._pings = pings
         self._partial_transactions = partial_transactions
+        self._drop_after_transactions = drop_after_transactions
         self._done.clear()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def restart(self, pings=1):
+        if self._thread:
+            self._thread.join(timeout=2)
+        if self._srv_closed:
+            self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self._srv.bind(('127.0.0.1', self.port))
+            self._srv.listen(1)
+            self._srv_closed = False
+        self._done.clear()
+        self._pings = pings
+        self._partial_transactions = None
+        self._drop_after_transactions = None
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
 
@@ -38,11 +57,18 @@ class FakeSonar:
         try:
             conn.settimeout(5)
             tx_count = 0
-            for ping_idx in range(max(self._pings, 1) if self._partial_transactions is None else 1):
+            total_pings = max(self._pings, 1) if self._partial_transactions is None else 1
+            for ping_idx in range(total_pings):
                 for pkt in range(4):
                     if self._partial_transactions is not None and tx_count >= self._partial_transactions:
                         self._done.set()
                         threading.Event().wait(30)
+                        return
+                    if self._drop_after_transactions is not None and tx_count >= self._drop_after_transactions:
+                        conn.close()
+                        self._srv.close()
+                        self._srv_closed = True
+                        self._done.set()
                         return
                     imxd_size = self.IMXD_SIZES[pkt]
                     self._recv_exact(conn, imxd_size)
@@ -51,19 +77,6 @@ class FakeSonar:
                     struct.pack_into('<H', imxu, 8, pkt)
                     conn.sendall(imxu)
                     tx_count += 1
-
-                if self._partial_transactions is not None:
-                    break
-
-            if self._pings > 1 and self._partial_transactions is None:
-                for _ in range(self._pings - 1):
-                    for pkt in range(4):
-                        imxd_size = self.IMXD_SIZES[pkt]
-                        self._recv_exact(conn, imxd_size)
-                        imxu = bytearray(self.IMXU_SIZE)
-                        imxu[0:4] = b'IMXU'
-                        struct.pack_into('<H', imxu, 8, pkt)
-                        conn.sendall(imxu)
         except (OSError, socket.timeout):
             pass
         finally:

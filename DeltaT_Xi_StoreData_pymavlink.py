@@ -127,6 +127,7 @@ class DeltaTXiStoreData:
         self._ping_mono = 0.0
         self._status = {}
         self._work_dir = None
+        self._reconnect_backoff_base = 1
 
         # Buffers
         self.ser_sw = bytearray(128)
@@ -366,47 +367,28 @@ class DeltaTXiStoreData:
                 self.raw_sonar_packets[self.raw_sonar_packets_ctr] = self.ser_sw[i]
                 self.raw_sonar_packets_ctr += 1
         
-        try:
-            # Envoyer les données
-            self.sock.send(self.ser_sw_tcp[:nBytes])
-            return True
-        except Exception as e:
-            print(f"Erreur d'envoi TCP: {e}")
-            return False
+        self.sock.send(self.ser_sw_tcp[:nBytes])
+        return True
 
     def recv_tcp_sonar_data_imxu(self):
         """Reçoit les données sonar via TCP"""
-        try:
-            # Vérifier si le socket est valide avant de l'utiliser
-            if not self.sock:
-                return False
+        if not self.sock:
+            raise OSError("Socket not connected")
 
-            nLeft = self.nToRead_tcp
-            index = 0
-            
-            while nLeft > 0:
-                data = self.sock.recv(nLeft)
-                if not data:  # Connection closed
-                    print("Connexion fermée par le serveur")
-                    return False
-                
-                data_len = len(data)
-                self.ser_buf_tcp[index:index+data_len] = data
-                index += data_len
-                nLeft -= data_len
-            
-            return True
-        except socket.error as e:
-            # Une erreur "Bad file descriptor" (errno 9) peut se produire si le socket est fermé
-            # pendant que le thread de réception attend des données.
-            if e.errno == 9:
-                print("Le socket a été fermé, arrêt de la réception.")
-            else:
-                print(f"Erreur de socket TCP: {e}")
-            return False
-        except Exception as e:
-            print(f"Erreur de réception TCP: {e}")
-            return False
+        nLeft = self.nToRead_tcp
+        index = 0
+
+        while nLeft > 0:
+            data = self.sock.recv(nLeft)
+            if not data:
+                raise OSError("Connection closed by sonar")
+
+            data_len = len(data)
+            self.ser_buf_tcp[index:index+data_len] = data
+            index += data_len
+            nLeft -= data_len
+
+        return True
 
     def update_gps_imu_data(self):
         """Met à jour les données GPS et IMU depuis pymavlink (collecte continue à 5Hz)"""
@@ -789,6 +771,22 @@ class DeltaTXiStoreData:
         with open("DeltaT_Xi_StoreData.INI", 'w') as configfile:
             config.write(configfile)
 
+    def _connect_sonar(self, timeout=10.0):
+        """Create TCP connection to sonar. Stores socket in self.sock or raises."""
+        logger = logging.getLogger('cosma.acquisition')
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+            self.sock = None
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.settimeout(timeout)
+        logger.info("Connecting to %s:%d...", self.ip_addr, self.port)
+        self.sock.connect((self.ip_addr, self.port))
+        self.sock.settimeout(10.0)
+        logger.info("Connected.")
+
     def _acquisition_loop(self, stop_event, work_dir):
         """Core acquisition loop used by both CLI and GUI modes."""
         logger = logging.getLogger('cosma.acquisition')
@@ -798,73 +796,97 @@ class DeltaTXiStoreData:
         self.read_ini_file()
 
         try:
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.settimeout(10.0)
-            logger.info("Connecting to %s:%d...", self.ip_addr, self.port)
-            self.sock.connect((self.ip_addr, self.port))
-            logger.info("Connected.")
+            self._connect_sonar()
         except Exception as e:
-            logger.error("Connection failed: %s", e)
+            logger.error("Initial connection failed: %s", e)
             return
 
+        backoff = self._reconnect_backoff_base
+        max_backoff = 30
         try:
             self.open_record_file(work_dir=work_dir)
 
             recv = False
             while not stop_event.is_set():
-                if self.send_packet_number == 0:
-                    self.get_date_time()
-
-                if self.send_tcp_sonar_switches_imxd():
+                try:
                     if self.send_packet_number == 0:
-                        self._ping_mono = time.monotonic()
-                    recv = False
-                    if self.recv_tcp_sonar_data_imxu():
-                        if self.validate_imxu(self.ser_buf_tcp, self.send_packet_number):
-                            recv = True
-                            self.recv_packet_number = struct.unpack_from('<H', self.ser_buf_tcp, 8)[0]
-                            for i in range(self.nToRead_tcp):
-                                self.raw_sonar_packets[self.raw_sonar_packets_ctr] = self.ser_buf_tcp[i]
-                                self.raw_sonar_packets_ctr += 1
-                        else:
-                            logger.warning("IMXU validation failed at packet %d, resetting ping state", self.send_packet_number)
-                            self._reset_ping_state()
-                            continue
+                        self.get_date_time()
 
-                if self.recv_packet_number >= self.max_packet_number:
-                    self.calc_period()
-                    self.total_raw_sonar_packets = self.raw_sonar_packets_ctr
+                    if self.send_tcp_sonar_switches_imxd():
+                        if self.send_packet_number == 0:
+                            self._ping_mono = time.monotonic()
+                        recv = False
+                        if self.recv_tcp_sonar_data_imxu():
+                            if self.validate_imxu(self.ser_buf_tcp, self.send_packet_number):
+                                recv = True
+                                self.recv_packet_number = struct.unpack_from('<H', self.ser_buf_tcp, 8)[0]
+                                for i in range(self.nToRead_tcp):
+                                    self.raw_sonar_packets[self.raw_sonar_packets_ctr] = self.ser_buf_tcp[i]
+                                    self.raw_sonar_packets_ctr += 1
+                            else:
+                                logger.warning("IMXU validation failed at packet %d, resetting ping state", self.send_packet_number)
+                                self._reset_ping_state()
+                                continue
 
-                    if self.enable_mavlink:
-                        self.update_gps_imu_data()
+                    if self.recv_packet_number >= self.max_packet_number:
+                        self.calc_period()
+                        self.total_raw_sonar_packets = self.raw_sonar_packets_ctr
 
-                    if self.record_file_open:
-                        self.write_ping_to_file()
-                        self.rotate_file_if_needed()
+                        if self.enable_mavlink:
+                            self.update_gps_imu_data()
 
-                    self._status = {
-                        'ping_number': self.ping_number,
-                        'file_size': self.current_file_size,
-                        'filename': self.record_filename,
-                        'connected': True,
-                        'recording': self.record_file_open,
-                        'gps_lat': self.current_gps_data.get('lat', 0.0),
-                        'gps_lon': self.current_gps_data.get('lon', 0.0),
-                        'gps_age': self.current_gps_data.get('gps_age', 0.0),
-                        'attitude_age': self.current_gps_data.get('attitude_age', 0.0),
-                    }
-                    logger.info("Ping #%d recorded (%d kB, file: %.1f MB)",
-                                self.ping_number, self.nRecBytes // 1024,
-                                self.current_file_size / (1024 * 1024))
+                        if self.record_file_open:
+                            self.write_ping_to_file()
+                            self.rotate_file_if_needed()
 
-                    self.ping_number += 1
+                        self._status = {
+                            'ping_number': self.ping_number,
+                            'file_size': self.current_file_size,
+                            'filename': self.record_filename,
+                            'connected': True,
+                            'recording': self.record_file_open,
+                            'gps_lat': self.current_gps_data.get('lat', 0.0),
+                            'gps_lon': self.current_gps_data.get('lon', 0.0),
+                            'gps_age': self.current_gps_data.get('gps_age', 0.0),
+                            'attitude_age': self.current_gps_data.get('attitude_age', 0.0),
+                        }
+                        logger.info("Ping #%d recorded (%d kB, file: %.1f MB)",
+                                    self.ping_number, self.nRecBytes // 1024,
+                                    self.current_file_size / (1024 * 1024))
+
+                        self.ping_number += 1
+                        self._reset_ping_state()
+                        backoff = self._reconnect_backoff_base
+
+                    if recv:
+                        if self.recv_packet_number == self.send_packet_number:
+                            self.send_packet_number += 1
+                        if self.send_packet_number > self.max_packet_number:
+                            self.send_packet_number = 0
+
+                except (socket.error, OSError) as e:
+                    logger.warning("Connection lost: %s — reconnecting in %ds", e, backoff)
                     self._reset_ping_state()
+                    if self.record_file_open:
+                        self.close_record_file()
+                    if self.sock:
+                        try:
+                            self.sock.close()
+                        except OSError:
+                            pass
+                        self.sock = None
+                    self._status['connected'] = False
 
-                if recv:
-                    if self.recv_packet_number == self.send_packet_number:
-                        self.send_packet_number += 1
-                    if self.send_packet_number > self.max_packet_number:
-                        self.send_packet_number = 0
+                    stop_event.wait(backoff)
+                    if stop_event.is_set():
+                        break
+                    backoff = min(backoff * 2, max_backoff)
+                    try:
+                        self._connect_sonar()
+                        self.open_record_file(work_dir=work_dir)
+                        recv = False
+                    except Exception as re_e:
+                        logger.warning("Reconnection failed: %s", re_e)
 
         except Exception as e:
             logger.error("Acquisition error: %s", e)

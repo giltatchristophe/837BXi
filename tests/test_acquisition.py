@@ -96,3 +96,59 @@ class TestAcquisitionLoop:
         files = list(tmp_path.glob('*.IGX'))
         if files:
             assert files[0].stat().st_size == 0 or len(files) == 0
+
+
+class TestReconnection:
+    def test_reconnect_after_drop(self, tmp_path):
+        sonar = FakeSonar()
+        try:
+            sonar.start(drop_after_transactions=2)
+            store = DeltaTXiStoreData(ip_addr='127.0.0.1', port=sonar.port,
+                                       range_m=100, gain_db=10, enable_mavlink=False)
+            store._reconnect_backoff_base = 0.2
+            stop = threading.Event()
+            t = threading.Thread(target=store._acquisition_loop, args=(stop, str(tmp_path)))
+            t.start()
+            sonar.wait_done(timeout=10)
+            time.sleep(0.3)
+            sonar.restart(pings=1)
+            sonar.wait_done(timeout=10)
+            time.sleep(0.5)
+            stop.set()
+            t.join(timeout=15)
+        finally:
+            sonar.close()
+        files = list(tmp_path.glob('*.IGX'))
+        valid = [f for f in files if f.stat().st_size == 39312]
+        assert len(valid) >= 1
+
+    def test_reconnect_resets_state(self, tmp_path):
+        sonar = FakeSonar()
+        try:
+            sonar.start(drop_after_transactions=2)
+            store = DeltaTXiStoreData(ip_addr='127.0.0.1', port=sonar.port,
+                                       range_m=100, gain_db=10, enable_mavlink=False)
+            store._reconnect_backoff_base = 0.2
+            stop = threading.Event()
+            t = threading.Thread(target=store._acquisition_loop, args=(stop, str(tmp_path)))
+            t.start()
+            sonar.wait_done(timeout=10)
+            time.sleep(0.5)
+            assert store.send_packet_number == 0
+            assert store.recv_packet_number == -1
+            assert store.raw_sonar_packets_ctr == 0
+            stop.set()
+            t.join(timeout=5)
+        finally:
+            sonar.close()
+
+    def test_no_file_overwrite(self, tmp_path):
+        store = make_store()
+        existing = tmp_path / "20261219-120000-0001.IGX"
+        existing.write_bytes(b'\x00')
+        store.base_timestamp = "20261219-120000"
+        store.file_sequence_number = 0
+        store.open_record_file(work_dir=str(tmp_path))
+        assert store.record_filename != str(existing)
+        if store.record_file_open:
+            store.close_record_file()
