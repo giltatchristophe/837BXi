@@ -72,7 +72,7 @@ class SurveyDashboard(QWidget):
         except Exception:
             return
 
-        now = time.monotonic()
+        now = time.time()
         gps_ts = gps.get('timestamp', 0.0)
         att_ts = att.get('timestamp', 0.0)
         gps_age = now - gps_ts if gps_ts > 0 else float('inf')
@@ -97,6 +97,8 @@ class SurveyDashboard(QWidget):
         self._ping_times = [t for t in self._ping_times if t > cutoff]
 
     def get_ping_rate(self):
+        cutoff = time.monotonic() - 5.0
+        self._ping_times = [t for t in self._ping_times if t > cutoff]
         if len(self._ping_times) < 2:
             return 0.0
         span = self._ping_times[-1] - self._ping_times[0]

@@ -1,7 +1,8 @@
 import os
+import time
 import threading
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtWidgets import (
     QMainWindow, QToolBar, QMessageBox,
 )
@@ -36,6 +37,9 @@ class MainWindow(QMainWindow):
 
         self.dashboard = SurveyDashboard()
         self.setCentralWidget(self.dashboard)
+        self.dashboard.track_plotter.set_depth_estimate(
+            self._config.get('depth_estimate', 50.0)
+        )
 
         self._status_bar = StatusBar()
         self.statusBar().addPermanentWidget(self._status_bar)
@@ -129,7 +133,7 @@ class MainWindow(QMainWindow):
         self._acq_thread = threading.Thread(
             target=self._run_acquisition,
             args=(engine,),
-            daemon=True,
+            daemon=False,
         )
         self._acq_thread.start()
         self._start_action.setEnabled(False)
@@ -147,6 +151,7 @@ class MainWindow(QMainWindow):
                 self, "_on_acquisition_stopped", QtConst.QueuedConnection
             )
 
+    @Slot()
     def _on_acquisition_stopped(self):
         self._start_action.setEnabled(True)
         self._stop_action.setEnabled(False)
@@ -171,8 +176,7 @@ class MainWindow(QMainWindow):
             try:
                 connected = self._collector.is_connected()
                 gps = self._collector.get_gps_data()
-                import time
-                age = time.monotonic() - gps.get('timestamp', 0.0) if gps.get('timestamp', 0.0) > 0 else float('inf')
+                age = time.time() - gps.get('timestamp', 0.0) if gps.get('timestamp', 0.0) > 0 else float('inf')
                 self._status_bar.update_mavlink(connected, age)
             except Exception:
                 self._status_bar.update_mavlink(False)
@@ -202,7 +206,7 @@ class MainWindow(QMainWindow):
         save_config(_CONFIG_FILE, self._config)
         if self._collector is not None:
             try:
-                self._collector.stop()
+                self._collector.stop_continuous_collection()
             except Exception:
                 pass
         event.accept()

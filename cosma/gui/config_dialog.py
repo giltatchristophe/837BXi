@@ -18,7 +18,7 @@ _DEFAULTS = {
     'depth_estimate': 50.0,
 }
 
-_SECTION = 'DeltaTXi'
+_SECTION = 'Settings'
 
 
 def load_config(path: Path) -> dict:
@@ -26,32 +26,34 @@ def load_config(path: Path) -> dict:
     if not Path(path).exists():
         return config
     cp = configparser.ConfigParser()
+    cp.optionxform = str
     cp.read(str(path))
     if not cp.has_section(_SECTION):
         return config
     s = cp[_SECTION]
-    config['ip_addr'] = s.get('ip_addr', config['ip_addr'])
-    config['port'] = s.getint('port', config['port'])
-    config['range_m'] = s.getint('range_m', config['range_m'])
-    config['gain_db'] = s.getint('gain_db', config['gain_db'])
-    config['mavlink_connection'] = s.get('mavlink_connection', config['mavlink_connection'])
-    config['enable_mavlink'] = s.getboolean('enable_mavlink', config['enable_mavlink'])
-    config['export_path'] = s.get('export_path', config['export_path'])
-    config['depth_estimate'] = s.getfloat('depth_estimate', config['depth_estimate'])
+    config['ip_addr'] = s.get('IPAddress', config['ip_addr'])
+    config['port'] = s.getint('Port', config['port'])
+    config['range_m'] = s.getint('Range', config['range_m'])
+    config['gain_db'] = s.getint('Gain', config['gain_db'])
+    config['mavlink_connection'] = s.get('MavlinkConnection', config['mavlink_connection'])
+    config['enable_mavlink'] = s.getboolean('EnableMavlink', config['enable_mavlink'])
+    config['export_path'] = s.get('ExportPath', config['export_path'])
+    config['depth_estimate'] = s.getfloat('DepthEstimate', config['depth_estimate'])
     return config
 
 
 def save_config(path: Path, config: dict):
     cp = configparser.ConfigParser()
+    cp.optionxform = str
     cp[_SECTION] = {
-        'ip_addr': str(config.get('ip_addr', _DEFAULTS['ip_addr'])),
-        'port': str(config.get('port', _DEFAULTS['port'])),
-        'range_m': str(config.get('range_m', _DEFAULTS['range_m'])),
-        'gain_db': str(config.get('gain_db', _DEFAULTS['gain_db'])),
-        'mavlink_connection': str(config.get('mavlink_connection', _DEFAULTS['mavlink_connection'])),
-        'enable_mavlink': str(config.get('enable_mavlink', _DEFAULTS['enable_mavlink'])),
-        'export_path': str(config.get('export_path', _DEFAULTS['export_path'])),
-        'depth_estimate': str(config.get('depth_estimate', _DEFAULTS['depth_estimate'])),
+        'IPAddress': str(config.get('ip_addr', _DEFAULTS['ip_addr'])),
+        'Port': str(config.get('port', _DEFAULTS['port'])),
+        'Range': str(config.get('range_m', _DEFAULTS['range_m'])),
+        'Gain': str(config.get('gain_db', _DEFAULTS['gain_db'])),
+        'MavlinkConnection': str(config.get('mavlink_connection', _DEFAULTS['mavlink_connection'])),
+        'EnableMavlink': str(config.get('enable_mavlink', _DEFAULTS['enable_mavlink'])),
+        'ExportPath': str(config.get('export_path', _DEFAULTS['export_path'])),
+        'DepthEstimate': str(config.get('depth_estimate', _DEFAULTS['depth_estimate'])),
     }
     with open(str(path), 'w') as f:
         cp.write(f)

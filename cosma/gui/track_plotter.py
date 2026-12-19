@@ -1,5 +1,6 @@
 import math
 import time
+from collections import deque
 
 from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QPainter, QPen, QColor, QBrush, QPolygonF, QFont
@@ -26,7 +27,7 @@ class TrackPlotterWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._points: list[TrackPoint] = []
+        self._points: deque[TrackPoint] = deque(maxlen=50000)
         self._depth_estimate: float = 50.0
         self._pan_offset = QPointF(0, 0)
         self._zoom: float = 1.0
@@ -144,11 +145,13 @@ class TrackPlotterWidget(QWidget):
         return nice * (10 ** exp)
 
     def _draw_coverage(self, painter, vt, scale, ox, oy):
-        painter.setPen(Qt.NoPen)
+        painter.setPen(QPen(_COVERAGE_COLOR, 1))
         painter.setBrush(QBrush(_COVERAGE_COLOR))
         hw = swath_half_width(self._depth_estimate)
 
-        for pt in self._points:
+        pts = self._points
+        for i in range(len(pts)):
+            pt = pts[i]
             heading_rad = math.radians(pt.heading)
             perp = heading_rad + math.pi / 2
 
@@ -165,9 +168,28 @@ class TrackPlotterWidget(QWidget):
 
             sx1, sy1 = self._to_screen(lat1, lon1, vt, scale, ox, oy)
             sx2, sy2 = self._to_screen(lat2, lon2, vt, scale, ox, oy)
-            sxc, syc = self._to_screen(pt.lat, pt.lon, vt, scale, ox, oy)
 
-            painter.drawLine(QPointF(sx1, sy1), QPointF(sx2, sy2))
+            if i + 1 < len(pts):
+                npt = pts[i + 1]
+                n_heading_rad = math.radians(npt.heading)
+                n_perp = n_heading_rad + math.pi / 2
+                n_dx = hw * math.sin(n_perp)
+                n_dy = hw * math.cos(n_perp)
+                n_lat_per_m = 1.0 / 111320.0
+                n_lon_per_m = 1.0 / (111320.0 * math.cos(math.radians(npt.lat)))
+                nlat1 = npt.lat + n_dy * n_lat_per_m
+                nlon1 = npt.lon + n_dx * n_lon_per_m
+                nlat2 = npt.lat - n_dy * n_lat_per_m
+                nlon2 = npt.lon - n_dx * n_lon_per_m
+                nsx1, nsy1 = self._to_screen(nlat1, nlon1, vt, scale, ox, oy)
+                nsx2, nsy2 = self._to_screen(nlat2, nlon2, vt, scale, ox, oy)
+                quad = QPolygonF([
+                    QPointF(sx1, sy1), QPointF(nsx1, nsy1),
+                    QPointF(nsx2, nsy2), QPointF(sx2, sy2),
+                ])
+                painter.drawPolygon(quad)
+            else:
+                painter.drawLine(QPointF(sx1, sy1), QPointF(sx2, sy2))
 
     def _draw_track(self, painter, vt, scale, ox, oy):
         if len(self._points) < 2:
