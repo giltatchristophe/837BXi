@@ -38,6 +38,8 @@ class PymavlinkDataCollector:
             'timestamp': 0.0,
         }
         self._last_heartbeat_time = 0.0
+        self._prefer_global_pos = False
+        self._last_cog = 0.0
         
         # Thread de collecte continue
         self._collection_thread = None
@@ -130,8 +132,9 @@ class PymavlinkDataCollector:
         if not self.mav or not self.connected:
             return
 
-        got_global_pos = False
+        got_global_pos = self._prefer_global_pos
         got_attitude = False
+        cog_updated = False
 
         while True:
             try:
@@ -149,6 +152,7 @@ class PymavlinkDataCollector:
 
             elif msg_type == 'GLOBAL_POSITION_INT':
                 got_global_pos = True
+                self._prefer_global_pos = True
                 lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
                 lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
                 alt = msg.relative_alt / 1000 if hasattr(msg, 'relative_alt') else 0.0
@@ -165,26 +169,29 @@ class PymavlinkDataCollector:
                 gps_data = {
                     'lat': lat, 'lon': lon, 'alt': alt,
                     'heading': heading, 'heading_valid': heading_valid,
-                    'speed': speed, 'course': 0.0,
+                    'speed': speed, 'course': self._last_cog,
                     'timestamp': time.time(),
                 }
                 with self._data_lock:
                     self.last_gps_data = gps_data
 
-            elif msg_type == 'GPS_RAW_INT' and not got_global_pos:
-                lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
-                lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
-                alt = msg.alt / 1000 if hasattr(msg, 'alt') else 0.0
-                speed = msg.vel / 100 if hasattr(msg, 'vel') else 0.0
-                course = msg.cog / 100 if hasattr(msg, 'cog') else 0.0
-                gps_data = {
-                    'lat': lat, 'lon': lon, 'alt': alt,
-                    'heading': 0.0, 'heading_valid': False,
-                    'speed': speed, 'course': course,
-                    'timestamp': time.time(),
-                }
-                with self._data_lock:
-                    self.last_gps_data = gps_data
+            elif msg_type == 'GPS_RAW_INT':
+                cog = msg.cog / 100 if hasattr(msg, 'cog') else 0.0
+                self._last_cog = cog
+                cog_updated = True
+                if not got_global_pos:
+                    lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
+                    lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
+                    alt = msg.alt / 1000 if hasattr(msg, 'alt') else 0.0
+                    speed = msg.vel / 100 if hasattr(msg, 'vel') else 0.0
+                    gps_data = {
+                        'lat': lat, 'lon': lon, 'alt': alt,
+                        'heading': 0.0, 'heading_valid': False,
+                        'speed': speed, 'course': cog,
+                        'timestamp': time.time(),
+                    }
+                    with self._data_lock:
+                        self.last_gps_data = gps_data
 
             elif msg_type == 'ATTITUDE':
                 got_attitude = True
@@ -208,7 +215,11 @@ class PymavlinkDataCollector:
                 }
                 with self._data_lock:
                     self.last_attitude_data = attitude_data
-    
+
+        if cog_updated and self._prefer_global_pos:
+            with self._data_lock:
+                self.last_gps_data['course'] = self._last_cog
+
     def get_gps_data(self) -> Optional[Dict[str, float]]:
         """Récupère les dernières données GPS collectées"""
         with self._data_lock:

@@ -88,6 +88,8 @@ def make_collector(messages):
         'timestamp': 0.0,
     }
     collector._last_heartbeat_time = time.time()
+    collector._prefer_global_pos = False
+    collector._last_cog = 0.0
     collector.collection_rate_hz = 5.0
     collector._collection_running = False
     collector._collection_thread = None
@@ -151,6 +153,39 @@ class TestCourseSeparation:
         collector._collect_all_data()
         gps = collector.get_gps_data()
         assert gps['course'] == pytest.approx(180.0)
+
+
+class TestGpsSourcePersistence:
+    def test_global_pos_preferred_after_first_receipt(self):
+        """I2: Once GLOBAL_POSITION_INT is seen, GPS_RAW_INT must not replace GPS data."""
+        collector = make_collector([])
+        collector.mav = MockMavConnection([make_global_position_int(lat=450000000, hdg=14200)])
+        collector._collect_all_data()
+        collector.mav = MockMavConnection([make_gps_raw_int(lat=460000000, cog=27000)])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['lat'] == pytest.approx(45.0), "GPS_RAW_INT must NOT replace GLOBAL_POSITION_INT"
+        assert gps['heading_valid'] is True, "heading_valid must persist"
+
+
+class TestCogMerge:
+    def test_cog_merged_when_global_pos_active(self):
+        """I3: GPS_RAW_INT.cog populates course even when GLOBAL_POSITION_INT is the GPS source."""
+        collector = make_collector([
+            make_global_position_int(hdg=14200),
+            make_gps_raw_int(cog=27000),
+        ])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['heading'] == pytest.approx(142.0)
+        assert gps['course'] == pytest.approx(270.0)
+
+    def test_cog_works_alone(self):
+        """RF4: GPS_RAW_INT.cog still works when no GLOBAL_POSITION_INT at all."""
+        collector = make_collector([make_gps_raw_int(cog=9000)])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['course'] == pytest.approx(90.0)
 
 
 class TestCombinedData:
