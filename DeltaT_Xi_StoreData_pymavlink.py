@@ -21,6 +21,7 @@ import os
 import sys
 import argparse
 import configparser
+import logging
 from pathlib import Path
 import math
 
@@ -125,6 +126,22 @@ class DeltaTXiStoreData:
         self.ser_sw_ping = bytearray(1024)
         self.ser_sw_tcp = bytearray(2000)
         self.ser_buf_tcp = bytearray(9000)
+
+    def validate_imxu(self, buf, expected_packet):
+        logger = logging.getLogger('cosma.acquisition')
+        if buf[0:4] != b'IMXU':
+            logger.warning("IMXU magic mismatch: got %r, expected b'IMXU'", bytes(buf[0:4]))
+            return False
+        actual_packet = struct.unpack_from('<H', buf, 8)[0]
+        if actual_packet != expected_packet:
+            logger.warning("IMXU packet number mismatch: got %d, expected %d", actual_packet, expected_packet)
+            return False
+        return True
+
+    def _reset_ping_state(self):
+        self.recv_packet_number = -1
+        self.send_packet_number = 0
+        self.raw_sonar_packets_ctr = 0
 
     def calc_auto_pulse_length(self, range_m):
         """Calcule la longueur d'impulsion automatique basée sur la portée"""
@@ -816,27 +833,26 @@ class DeltaTXiStoreData:
             gui_instance.log_message("Acquisition démarrée - Appuyez sur Arrêter pour terminer")
             
             # Boucle principale
+            recv = False
             while gui_instance.is_running:
                 if self.send_packet_number == 0:
                     self.get_date_time()
                     gui_instance.log_message(f"Envoi des commutateurs... {self.range}m, {self.gain}dB")
-                    # Le compteur sera réinitialisé dans send_tcp_sonar_switches_imxd() si nécessaire
-                
+
                 if self.send_tcp_sonar_switches_imxd():
                     recv = False
                     if self.recv_tcp_sonar_data_imxu():
-                        if self.ser_buf_tcp[0:4] == b'IMXU':
+                        if self.validate_imxu(self.ser_buf_tcp, self.send_packet_number):
                             recv = True
-                            self.recv_packet_number = (self.ser_buf_tcp[9] << 8) | self.ser_buf_tcp[8]
-                            
-                            # Copier les données IMXU dans raw_sonar_packets (comme dans le code C)
+                            self.recv_packet_number = struct.unpack_from('<H', self.ser_buf_tcp, 8)[0]
+
                             for i in range(self.nToRead_tcp):
                                 self.raw_sonar_packets[self.raw_sonar_packets_ctr] = self.ser_buf_tcp[i]
                                 self.raw_sonar_packets_ctr += 1
-                            
+
                             if hasattr(self, 'gui_instance') and self.gui_instance:
                                 self.gui_instance.log_message(f"Données IMXU reçues: packet {self.recv_packet_number}")
-                
+
                 if self.recv_packet_number >= self.max_packet_number:
                     self._ping_mono = time.monotonic()
                     self.calc_period()
@@ -844,8 +860,7 @@ class DeltaTXiStoreData:
 
                     if self.record_file_open:
                         self.write_ping_to_file()
-                        
-                        # Log avec informations GPS/IMU et taille du fichier
+
                         log_msg = f"Ping #{self.ping_number} enregistré - {self.nRecBytes//1024} kbytes (fichier: {self.current_file_size/(1024*1024):.1f} MB)"
                         if self.enable_mavlink and self.current_gps_data['lat'] != 0.0:
                             gps_age = self.current_gps_data.get('gps_age', 0.0)
@@ -853,11 +868,10 @@ class DeltaTXiStoreData:
                             log_msg += f" (GPS: {self.current_gps_data['lat']:.6f}, {self.current_gps_data['lon']:.6f}, Alt: {self.current_gps_data['alt']:.1f}m)"
                             log_msg += f" [GPS âge: {gps_age:.3f}s, IMU âge: {attitude_age:.3f}s @ {self.mavlink_collection_rate_hz}Hz]"
                         gui_instance.log_message(log_msg)
-                    
-                    self.send_packet_number = 0
+
                     self.ping_number += 1
-                    # La réinitialisation de raw_sonar_packets_ctr est maintenant gérée dans send_tcp_sonar_switches_imxd()
-                
+                    self._reset_ping_state()
+
                 if recv:
                     if self.recv_packet_number == self.send_packet_number:
                         self.send_packet_number += 1
@@ -907,26 +921,25 @@ class DeltaTXiStoreData:
             print("\nAppuyez sur Ctrl+C pour arrêter...")
             
             # Boucle principale
+            recv = False
             while True:
                 if self.send_packet_number == 0:
                     self.get_date_time()
                     print(f"\n\nEnvoi des commutateurs...    {self.range}m, {self.gain}dB")
-                    # Le compteur sera réinitialisé dans send_tcp_sonar_switches_imxd() si nécessaire
-                
+
                 if self.send_tcp_sonar_switches_imxd():
                     recv = False
                     if self.recv_tcp_sonar_data_imxu():
-                        if self.ser_buf_tcp[0:4] == b'IMXU':
+                        if self.validate_imxu(self.ser_buf_tcp, self.send_packet_number):
                             recv = True
-                            self.recv_packet_number = (self.ser_buf_tcp[9] << 8) | self.ser_buf_tcp[8]
-                            
-                            # Copier les données IMXU dans raw_sonar_packets (comme dans le code C)
+                            self.recv_packet_number = struct.unpack_from('<H', self.ser_buf_tcp, 8)[0]
+
                             for i in range(self.nToRead_tcp):
                                 self.raw_sonar_packets[self.raw_sonar_packets_ctr] = self.ser_buf_tcp[i]
                                 self.raw_sonar_packets_ctr += 1
-                            
+
                             print(f"Données IMXU reçues: packet {self.recv_packet_number}")
-                
+
                 if self.recv_packet_number >= self.max_packet_number:
                     self._ping_mono = time.monotonic()
                     self.calc_period()
@@ -934,11 +947,10 @@ class DeltaTXiStoreData:
 
                     if self.record_file_open:
                         self.write_ping_to_file()
-                    
-                    self.send_packet_number = 0
+
                     self.ping_number += 1
-                    # La réinitialisation de raw_sonar_packets_ctr est maintenant gérée dans send_tcp_sonar_switches_imxd()
-                
+                    self._reset_ping_state()
+
                 if recv:
                     if self.recv_packet_number == self.send_packet_number:
                         self.send_packet_number += 1
