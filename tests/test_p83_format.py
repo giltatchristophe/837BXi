@@ -76,17 +76,18 @@ def test_encode_speed_clamp():
 def test_inject_heading_into_ping():
     matched = MATCHED_83P.read_bytes()
     ping = bytearray(matched[:2176])
-    assert struct.unpack_from(">H", ping, 68)[0] == 0
+    orig_pitch = struct.unpack_from(">H", ping, 64)[0]
+    orig_roll = struct.unpack_from(">H", ping, 66)[0]
 
     inject_nav_into_ping(
         ping,
-        heading_deg=142.0, h_valid=True,
-        pitch_deg=0.0, p_valid=False,
-        roll_deg=0.0, r_valid=False,
+        heading_deg=142.0,
+        pitch_deg=None,
+        roll_deg=None,
         speed_kn=0.04, course_deg=142.0,
         sv_mps=1500.0, sv_valid=True,
         heave_m=0.0, ext_flags=0x01,
-        ext_heading=142.0, ext_pitch=0.0, ext_roll=0.0,
+        ext_heading=142.0, ext_pitch=None, ext_roll=None,
     )
 
     assert struct.unpack_from(">H", ping, 68)[0] == 0x858C
@@ -94,4 +95,7 @@ def test_inject_heading_into_ping():
     assert struct.unpack_from(">H", ping, 62)[0] == 1420
     assert abs(struct.unpack_from("<f", ping, 146)[0] - 142.0) < 0.01
     assert ping[137] == 0x01
+    # Pitch and roll must be preserved when None
+    assert struct.unpack_from(">H", ping, 64)[0] == orig_pitch
+    assert struct.unpack_from(">H", ping, 66)[0] == orig_roll
     assert ping[256:] == matched[256:2176]

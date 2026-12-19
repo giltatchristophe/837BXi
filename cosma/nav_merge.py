@@ -5,8 +5,8 @@ from dataclasses import dataclass
 
 from cosma.igx_reader import iterate_pings as igx_iterate, IGX_PING_SIZE
 from cosma.p83_format import (
-    iterate_pings as p83_iterate,
     inject_nav_into_ping,
+    read_ping_header,
     HEADER_SIZE,
 )
 
@@ -26,15 +26,22 @@ def merge_nav(
     p83_path: pathlib.Path,
     output_path: pathlib.Path,
 ) -> MergeResult:
+    if output_path.resolve() == p83_path.resolve() or output_path.resolve() == igx_path.resolve():
+        raise ValueError("Output path must not be the same as an input file")
+
     igx_data = igx_path.read_bytes()
     p83_data = p83_path.read_bytes()
 
-    igx_count = len(igx_data) // IGX_PING_SIZE
-    if len(p83_data) < HEADER_SIZE:
-        raise ValueError("83P file too small to contain a header")
+    if len(p83_data) < HEADER_SIZE or p83_data[:3] != b"83P":
+        raise ValueError(f"Not a valid 83P file: {p83_path}")
+    if len(igx_data) < IGX_PING_SIZE or igx_data[:3] != b"IGX":
+        raise ValueError(f"Not a valid IGX file: {igx_path}")
+
     total_bytes = struct.unpack_from('>H', p83_data, 4)[0]
     if total_bytes == 0:
         raise ValueError("83P total_bytes is 0")
+
+    igx_count = len(igx_data) // IGX_PING_SIZE
     p83_count = len(p83_data) // total_bytes
 
     if igx_count != p83_count:
@@ -58,9 +65,12 @@ def merge_nav(
 
         if not has_gps and not has_prh and not has_hdt:
             no_nav += 1
+            logger.debug("Ping %d: no nav (status=0x%02x), skipped", idx, nav.status_byte_3)
             continue
 
-        ext_flags = 0
+        old_hdr = read_ping_header(ping, 0)
+
+        ext_flags = ping[137]
         if has_heading:
             ext_flags |= 0x01
         if has_prh:
@@ -71,31 +81,31 @@ def merge_nav(
 
         inject_nav_into_ping(
             ping,
-            heading_deg=nav.heading_deg,
-            h_valid=has_heading,
-            pitch_deg=nav.pitch_deg,
-            p_valid=has_prh,
-            roll_deg=nav.roll_deg,
-            r_valid=has_prh,
+            heading_deg=nav.heading_deg if has_heading else None,
+            pitch_deg=nav.pitch_deg if has_prh else None,
+            roll_deg=nav.roll_deg if has_prh else None,
             speed_kn=nav.speed_kn,
             course_deg=nav.course_deg,
             sv_mps=nav.sound_velocity_mps,
             sv_valid=True,
             heave_m=nav.heave_m,
             ext_flags=ext_flags,
-            ext_heading=nav.heading_deg,
-            ext_pitch=nav.pitch_deg,
-            ext_roll=nav.roll_deg,
+            ext_heading=nav.heading_deg if has_heading else None,
+            ext_pitch=nav.pitch_deg if has_prh else None,
+            ext_roll=nav.roll_deg if has_prh else None,
         )
 
         output[off:off + total_bytes] = ping
         nav_injected += 1
 
         logger.debug(
-            "Ping %d: heading=%.1f° speed=%.1f kn course=%.1f° "
-            "pitch=%.1f° roll=%.1f° heave=%.2f m",
-            idx, nav.heading_deg, nav.speed_kn, nav.course_deg,
-            nav.pitch_deg, nav.roll_deg, nav.heave_m,
+            "Ping %d: heading %.1f°→%.1f° pitch %.1f°→%.1f° roll %.1f°→%.1f° "
+            "speed %.1f kn course %.1f° heave %.2f m",
+            idx,
+            old_hdr.heading_deg, nav.heading_deg if has_heading else old_hdr.heading_deg,
+            old_hdr.pitch_deg, nav.pitch_deg if has_prh else old_hdr.pitch_deg,
+            old_hdr.roll_deg, nav.roll_deg if has_prh else old_hdr.roll_deg,
+            nav.speed_kn, nav.course_deg, nav.heave_m,
         )
 
     output_path.write_bytes(bytes(output))
