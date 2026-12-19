@@ -169,10 +169,10 @@ class DeltaTXiStoreData:
     def get_date_time(self):
         """Obtient la date et l'heure actuelles - format exact comme dans le code C"""
         now = datetime.datetime.now()
+        self._now = now
         self.disk_date = now.strftime("%d-%b-%Y")
         self.disk_time = now.strftime("%H:%M:%S")
         self.date_time = f"{self.disk_date}  {self.disk_time}"
-        # Format exact comme dans le code C: ".%03d"
         self.clock_milliseconds_buf = f".{now.microsecond//1000:03d}"
         self.clock_sec = now.second
 
@@ -550,13 +550,7 @@ class DeltaTXiStoreData:
         
         # Ping Timestamp - Format exact comme dans le code C
         self.get_date_time()
-        month_map = {
-            'JAN': 1, 'FEB': 2, 'MAR': 3, 'APR': 4, 'MAY': 5, 'JUN': 6,
-            'JUL': 7, 'AUG': 8, 'SEP': 9, 'OCT': 10, 'NOV': 11, 'DEC': 12
-        }
-        
-        month_str = self.disk_date[3:6]
-        month_num = month_map.get(month_str, 1)
+        month_num = self._now.month
         month_str_formatted = f"{month_num:02d}"
         
         # Format exact comme dans le code C: DDMMYYYYHHMMSSmmm0
@@ -597,11 +591,25 @@ class DeltaTXiStoreData:
         # Status bytes
         pbBuf[63] = 0x00  # Status Byte 1
         pbBuf[64] = 0     # Status Byte 2
-        # Bit 0: GPS data is valid
-        if self.current_gps_data['lat'] != 0.0 or self.current_gps_data['lon'] != 0.0:
-            pbBuf[65] = 0x01
-        else:
-            pbBuf[65] = 0x00
+        sb3 = 0x00
+        gps_age = self.current_gps_data.get('gps_age', float('inf'))
+        attitude_age = self.current_gps_data.get('attitude_age', float('inf'))
+        heading_valid = self.current_gps_data.get('heading_valid', False)
+        gps_valid = (
+            (self.current_gps_data['lat'] != 0.0 or self.current_gps_data['lon'] != 0.0)
+            and gps_age < 5.0
+        )
+        attitude_fresh = (
+            self.current_gps_data.get('attitude_timestamp', 0.0) > 0.0
+            and attitude_age < 2.0
+        )
+        if gps_valid:
+            sb3 |= 0x01
+        if attitude_fresh:
+            sb3 |= 0x02
+        if attitude_fresh and heading_valid:
+            sb3 |= 0x08
+        pbBuf[65] = sb3
         pbBuf[66:70] = b'\x00\x00\x00\x00'  # Status Bytes 4-7
         
         # Video Frame Length
@@ -707,8 +715,8 @@ class DeltaTXiStoreData:
         # Longitude (depuis GPS)
         struct.pack_into('<d', pbBuf, 402, self.current_gps_data['lon'])
         
-        # Ships Speed (depuis GPS/IMU)
-        struct.pack_into('<f', pbBuf, 410, self.current_gps_data['speed'])
+        # Ships Speed (m/s → knots per IGX spec)
+        struct.pack_into('<f', pbBuf, 410, self.current_gps_data['speed'] * 1.94384)
         
         # Ships Course (depuis GPS/IMU)
         struct.pack_into('<f', pbBuf, 414, self.current_gps_data['course'])
@@ -733,7 +741,21 @@ class DeltaTXiStoreData:
         
         # Z-Offset
         struct.pack_into('<f', pbBuf, 442, 0.0)
-        
+
+        # Legacy PRH (bytes 446-454)
+        if sb3 & 0x02:
+            pbBuf[446] = 4  # TSS1
+            for field_val, offset in [(self.current_gps_data['pitch'], 447),
+                                      (self.current_gps_data['roll'], 449),
+                                      (self.current_gps_data['heading'], 451)]:
+                if field_val < 0.0:
+                    raw = int(field_val * 65536 / 360.0 + 65536)
+                else:
+                    raw = int(field_val * 65536 / 360.0)
+                struct.pack_into('<H', pbBuf, offset, raw & 0xFFFF)
+            pbBuf[453] = 0
+            pbBuf[454] = 0
+
         # Raw Sonar Data - Copier exactement comme dans le code C
         pbctr = num_ping_file_header_bytes + num_device_offset_bytes
         # Copier exactement comme dans le code C: for(i=0;i<num_sonar_bytes;i++) pbBuf[pbctr++] = RawSonarPackets[i];
