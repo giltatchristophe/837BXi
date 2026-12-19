@@ -72,3 +72,15 @@ def format_dms(deg):
     m = int(m_full)
     s = (m_full - m) * 60
     return f"{sign * d}\u00b0{m:02d}'{s:05.2f}\""
+
+
+def format_coordinate(deg, is_lat=True):
+    if deg == 0.0:
+        return "No Fix"
+    suffix = ("N" if deg >= 0 else "S") if is_lat else ("E" if deg >= 0 else "W")
+    dms = format_dms(abs(deg))
+    return f"{dms} {suffix}"
+
+
+def mps_to_knots(mps):
+    return mps * 1.9438444924574

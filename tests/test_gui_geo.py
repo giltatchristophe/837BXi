@@ -42,3 +42,21 @@ def test_format_dms_north():
     result = format_dms(48.8583)
     assert "48°" in result
     assert "51'" in result
+
+
+def test_format_coordinate_no_fix():
+    """Zero lat and zero lon should indicate no GPS fix."""
+    from cosma.gui.geo import format_coordinate
+    result = format_coordinate(0.0, is_lat=True)
+    assert result == "No Fix"
+
+
+def test_format_coordinate_valid():
+    from cosma.gui.geo import format_coordinate
+    result = format_coordinate(48.8583, is_lat=True)
+    assert "N" in result or "48°" in result
+
+
+def test_format_speed_knots():
+    from cosma.gui.geo import mps_to_knots
+    assert mps_to_knots(1.0) == pytest.approx(1.9438, rel=0.01)
