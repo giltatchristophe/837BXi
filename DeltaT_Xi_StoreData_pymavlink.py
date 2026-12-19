@@ -115,8 +115,9 @@ class DeltaTXiStoreData:
         # Variables GPS/IMU
         self.current_gps_data = {
             'lat': 0.0, 'lon': 0.0, 'alt': 0.0,
-            'heading': 0.0, 'roll': 0.0, 'pitch': 0.0,
-            'speed': 0.0, 'course': 0.0, 'yaw': 0.0
+            'heading': 0.0, 'heading_valid': False,
+            'roll': 0.0, 'pitch': 0.0,
+            'speed': 0.0, 'course': 0.0, 'yaw': 0.0,
         }
         
         # Buffers
@@ -413,14 +414,15 @@ class DeltaTXiStoreData:
                 gps_data = combined_data['gps']
                 attitude_data = combined_data['attitude']
                 
-                # Mettre à jour les données GPS
                 if gps_data:
                     self.current_gps_data.update(gps_data)
-                    self.current_gps_data['course'] = gps_data['heading']
-                
-                # Mettre à jour les données d'attitude  
+                    self.current_gps_data['gps_timestamp'] = gps_data.get('timestamp', 0.0)
+
                 if attitude_data:
-                    self.current_gps_data.update(attitude_data)
+                    self.current_gps_data['pitch'] = attitude_data.get('pitch', 0.0)
+                    self.current_gps_data['roll'] = attitude_data.get('roll', 0.0)
+                    self.current_gps_data['yaw'] = attitude_data.get('yaw', 0.0)
+                    self.current_gps_data['attitude_timestamp'] = attitude_data.get('timestamp', 0.0)
                 
                 # Ajouter des informations sur la fraîcheur des données pour le debug
                 self.current_gps_data['gps_age'] = combined_data.get('gps_age', 0.0)
