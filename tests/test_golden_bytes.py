@@ -12,6 +12,7 @@ GOLDEN_PATH = Path(__file__).parent / "golden_header.bin"
 
 CHANGED_RANGES = [
     (10, 28),    # timestamp (month fix)
+    (29, 59),    # version string (version bump)
     (65, 66),    # status byte 3
     (107, 111),  # external sensor length (removal)
     (394, 455),  # navigation fields + legacy PRH
