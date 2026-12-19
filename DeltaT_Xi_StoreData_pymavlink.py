@@ -36,9 +36,9 @@ except ImportError:
 VERSIONINFO = "Xi_StoreData v1.04 Python (pymavlink GPS/IMU Integration)"
 
 class DeltaTXiStoreData:
-    def __init__(self, ip_addr="192.168.0.2", port=4040, range_m=100, gain_db=5, 
-                 mavlink_connection="udpin:0.0.0.0:9002", enable_mavlink=True, 
-                 mavlink_collection_rate_hz=5.0):
+    def __init__(self, ip_addr="192.168.0.2", port=4040, range_m=100, gain_db=5,
+                 mavlink_connection="udpin:0.0.0.0:9002", enable_mavlink=True,
+                 mavlink_collection_rate_hz=5.0, pymavlink_collector=None):
         self.ip_addr = ip_addr
         self.port = port
         self.range = range_m
@@ -61,12 +61,14 @@ class DeltaTXiStoreData:
         self.enable_mavlink = enable_mavlink
         self.mavlink_collection_rate_hz = mavlink_collection_rate_hz
         self.pymavlink_collector = None
-        
-        # Test de la connexion pymavlink au démarrage
-        if self.enable_mavlink and MAVLINK_AVAILABLE:
+
+        # Use pre-supplied collector if provided, otherwise create one
+        if pymavlink_collector is not None:
+            self.pymavlink_collector = pymavlink_collector
+        elif self.enable_mavlink and MAVLINK_AVAILABLE:
             try:
                 self.pymavlink_collector = PymavlinkDataCollector(
-                    mavlink_connection, 
+                    mavlink_connection,
                     collection_rate_hz=mavlink_collection_rate_hz
                 )
                 if self.pymavlink_collector.is_connected():
