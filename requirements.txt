@@ -4,6 +4,9 @@
 # Communication MAVLink pour l'intégration GPS/IMU
 pymavlink>=2.4.37
 
+# Tests
+pytest>=7.0
+
 # Modules Python standard (inclus avec Python)
 # socket - Communication réseau
 # struct - Manipulation de données binaires  

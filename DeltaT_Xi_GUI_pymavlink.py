@@ -263,8 +263,7 @@ class DeltaTXiGUI:
             else:
                 self.root.after(0, lambda: self.connection_label.config(text="Non connecté"))
             
-            # Pas de délai - mise à jour aussi rapide que possible
-            # time.sleep(1)  # SUPPRIMÉ pour accélérer la réactivité
+            time.sleep(1)
 
     def start_acquisition(self):
         """Démarre l'acquisition"""
