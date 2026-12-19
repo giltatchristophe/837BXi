@@ -41,7 +41,10 @@ class TkLogHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         msg = self.format(record) + '\n'
-        self._root.after(0, self._append, msg)
+        try:
+            self._root.after(0, self._append, msg)
+        except (RuntimeError, tk.TclError):
+            pass
 
     def _append(self, msg: str) -> None:
         self._text.insert(tk.END, msg)
@@ -365,7 +368,7 @@ class DeltaTXiGUI:
         self.connection_label.config(text="Non connecté")
         self.log_message("Acquisition arrêtée")
 
-def load_config(self):
+    def load_config(self):
         """Charge la configuration depuis le fichier INI"""
         config_file = "DeltaT_Xi_GUI.ini"
         if os.path.exists(config_file):

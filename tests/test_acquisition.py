@@ -1,9 +1,11 @@
 """Tests for sonar acquisition: IMXU validation and state machine."""
+import datetime
 import struct
 import sys
 import os
 import threading
 import time
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -144,11 +146,14 @@ class TestReconnection:
 
     def test_no_file_overwrite(self, tmp_path):
         store = make_store()
+        fixed_time = datetime.datetime(2026, 12, 19, 12, 0, 0)
         existing = tmp_path / "20261219-120000-0001.IGX"
         existing.write_bytes(b'\x00')
-        store.base_timestamp = "20261219-120000"
-        store.file_sequence_number = 0
-        store.open_record_file(work_dir=str(tmp_path))
+        with patch('DeltaT_Xi_StoreData_pymavlink.datetime') as mock_dt:
+            mock_dt.datetime.now.return_value = fixed_time
+            mock_dt.datetime.side_effect = lambda *a, **kw: datetime.datetime(*a, **kw)
+            store.open_record_file(new_session=True, work_dir=str(tmp_path))
         assert store.record_filename != str(existing)
+        assert "0002" in store.record_filename
         if store.record_file_open:
             store.close_record_file()

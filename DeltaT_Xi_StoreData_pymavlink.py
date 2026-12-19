@@ -247,7 +247,7 @@ class DeltaTXiStoreData:
         if self.record_file_open and self.record_file:
             self.record_file.close()
             self.record_file_open = False
-            print(f"Fichier fermé: {self.record_filename}")
+            logging.getLogger('cosma.acquisition').info("File closed: %s", self.record_filename)
 
     def rotate_file_if_needed(self):
         """Vérifie si le fichier doit être tourné et le fait si nécessaire"""
@@ -420,7 +420,7 @@ class DeltaTXiStoreData:
                 self.current_gps_data['attitude_age'] = combined_data.get('attitude_age', 0.0)
 
         except Exception as e:
-            print(f"Erreur lors de la mise à jour des données GPS/IMU: {e}")
+            logging.getLogger('cosma.acquisition').warning("GPS/IMU update error: %s", e)
 
     def calc_period(self):
         """Calcule la période entre les pings"""
@@ -714,28 +714,11 @@ class DeltaTXiStoreData:
             self.nRecBytes += len(pbBuf)
             self.current_file_size += len(pbBuf)  # Tracker la taille du fichier actuel
             
-            # Log avec informations GPS/IMU et taille du fichier
-            log_msg = f"\nÉcriture dans le fichier: {self.record_filename} - {self.nRecBytes//1024} kbytes (fichier: {self.current_file_size/(1024*1024):.1f} MB)"
-            if self.enable_mavlink:
-                gps_age = self.current_gps_data.get('gps_age', 0.0)
-                attitude_age = self.current_gps_data.get('attitude_age', 0.0)
-                log_msg += f" (GPS: {self.current_gps_data['lat']:.6f}, {self.current_gps_data['lon']:.6f}, Alt: {self.current_gps_data['alt']:.1f}m)"
-                log_msg += f" [GPS âge: {gps_age:.3f}s, IMU âge: {attitude_age:.3f}s]"
-            
-            if hasattr(self, 'gui_instance') and self.gui_instance:
-                self.gui_instance.log_message(log_msg)
-            else:
-                print(log_msg)
-            
-            # Mettre à jour last_nBytes pour le prochain ping
             self.last_nBytes = nBytes
-                
+
         except Exception as e:
-            error_msg = f"Erreur d'écriture dans le fichier: {e}"
-            if hasattr(self, 'gui_instance') and self.gui_instance:
-                self.gui_instance.log_message(error_msg)
-            else:
-                print(error_msg)
+            logging.getLogger('cosma.acquisition').error("Write error: %s", e)
+            raise
 
     def read_ini_file(self):
         """Lit le fichier de configuration INI - respecte les paramètres CLI"""
@@ -847,8 +830,8 @@ class DeltaTXiStoreData:
                             'recording': self.record_file_open,
                             'gps_lat': self.current_gps_data.get('lat', 0.0),
                             'gps_lon': self.current_gps_data.get('lon', 0.0),
-                            'gps_age': self.current_gps_data.get('gps_age', 0.0),
-                            'attitude_age': self.current_gps_data.get('attitude_age', 0.0),
+                            'gps_age': self.current_gps_data.get('gps_age', float('inf')),
+                            'attitude_age': self.current_gps_data.get('attitude_age', float('inf')),
                         }
                         logger.info("Ping #%d recorded (%d kB, file: %.1f MB)",
                                     self.ping_number, self.nRecBytes // 1024,
@@ -898,11 +881,17 @@ class DeltaTXiStoreData:
                 self.sock = None
             self._status['connected'] = False
             self._status['recording'] = False
+            if self.enable_mavlink and self.pymavlink_collector:
+                try:
+                    self.pymavlink_collector.close()
+                except Exception:
+                    pass
             self.write_ini_file()
             logger.info("Acquisition stopped.")
 
     def run(self):
         """CLI entry point — delegates to _acquisition_loop."""
+        logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(message)s', datefmt='%H:%M:%S')
         stop = threading.Event()
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         try:
