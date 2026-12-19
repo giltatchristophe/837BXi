@@ -188,6 +188,31 @@ class TestCogMerge:
         assert gps['course'] == pytest.approx(90.0)
 
 
+class TestTestConnection:
+    def test_connection_does_not_consume_messages(self):
+        """I4+RF5: test_connection must not call recv_match."""
+        msgs = [make_heartbeat(), make_global_position_int(), make_attitude()]
+        collector = make_collector(msgs)
+        collector._last_heartbeat_time = time.time()
+        result = collector.test_connection()
+        assert result is True
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['lat'] != 0.0, "Messages must not have been consumed by test_connection"
+
+
+class TestIsConnected:
+    def test_is_connected_does_not_consume_messages(self):
+        """M4: is_connected must not call recv_match."""
+        msgs = [make_global_position_int(lat=450000000)]
+        collector = make_collector(msgs)
+        collector._last_heartbeat_time = time.time()
+        assert collector.is_connected() is True
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['lat'] == pytest.approx(45.0)
+
+
 class TestCombinedData:
     def test_combined_data_age_non_negative(self):
         msgs = [make_global_position_int(), make_attitude()]

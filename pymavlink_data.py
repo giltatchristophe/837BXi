@@ -249,17 +249,10 @@ class PymavlinkDataCollector:
         return combined_data
     
     def test_connection(self) -> bool:
-        """Teste la connexion MAVLink"""
-        if not self.is_connected():
-            return self.connect()
-        
-        try:
-            # Essayer de recevoir un heartbeat
-            heartbeat = self.mav.recv_match(type='HEARTBEAT', blocking=True, timeout=2)
-            return heartbeat is not None
-        except:
-            self.connected = False
-            return False
+        """Teste la connexion MAVLink sans consommer de messages."""
+        if self.is_connected():
+            return True
+        return self.connect()
     
     def close(self):
         """Ferme la connexion MAVLink et arrête la collecte continue"""
