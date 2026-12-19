@@ -196,6 +196,7 @@ class TestUpdateGpsImuData:
                 'attitude_age': 0.3,
             }
             store.pymavlink_collector = mock_collector
+            store._ping_mono = 0.0
             store.update_gps_imu_data()
             assert store.current_gps_data['heading'] == 142.0
             assert store.current_gps_data['course'] == 180.0

@@ -19,9 +19,11 @@ import time
 import datetime
 import os
 import sys
+import signal
 import argparse
 import configparser
 import logging
+import threading
 from pathlib import Path
 import math
 
@@ -121,6 +123,11 @@ class DeltaTXiStoreData:
             'speed': 0.0, 'course': 0.0, 'yaw': 0.0,
         }
         
+        # Timing for ping-level nav interpolation
+        self._ping_mono = 0.0
+        self._status = {}
+        self._work_dir = None
+
         # Buffers
         self.ser_sw = bytearray(128)
         self.ser_sw_ping = bytearray(1024)
@@ -193,18 +200,13 @@ class DeltaTXiStoreData:
         self.clock_milliseconds_buf = f".{now.microsecond//1000:03d}"
         self.clock_sec = now.second
 
-    def make_auto_igx_file(self, new_session=True):
+    def make_auto_igx_file(self, new_session=True, work_dir=None):
         """Crée un nom de fichier IGX automatique basé sur la date et l'heure"""
+        base_path = Path(work_dir) if work_dir else Path(".")
         if new_session:
-            # Nouveau fichier pour une nouvelle session
             self.get_date_time()
-            
-            # Format: YYYYMMDD-HHMMSS-XXXX.IGX
             self.base_timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            
-            # Chercher le prochain numéro de séquence
-            existing_files = list(Path(".").glob(f"{self.base_timestamp}-*.IGX"))
-            
+            existing_files = list(base_path.glob(f"{self.base_timestamp}-*.IGX"))
             if existing_files:
                 max_num = 0
                 for file in existing_files:
@@ -218,25 +220,25 @@ class DeltaTXiStoreData:
             else:
                 self.file_sequence_number = 1
         else:
-            # Fichier suivant dans la même session (rotation automatique)
             self.file_sequence_number += 1
-            
+
         if self.file_sequence_number > 9999:
             self.file_sequence_number = 9999
-            
-        self.record_filename = f"{self.base_timestamp}-{self.file_sequence_number:04d}.IGX"
+
+        self.record_filename = str(base_path / f"{self.base_timestamp}-{self.file_sequence_number:04d}.IGX")
         return self.record_filename
 
-    def open_record_file(self, new_session=True):
+    def open_record_file(self, new_session=True, work_dir=None):
         """Ouvre le fichier d'enregistrement"""
-        self.make_auto_igx_file(new_session)
+        logger = logging.getLogger('cosma.acquisition')
+        self.make_auto_igx_file(new_session, work_dir=work_dir)
         try:
             self.record_file = open(self.record_filename, 'wb')
             self.record_file_open = True
-            self.current_file_size = 0  # Réinitialiser la taille du fichier
-            print(f"Fichier d'enregistrement ouvert: {self.record_filename}")
+            self.current_file_size = 0
+            logger.info("Record file opened: %s", self.record_filename)
         except Exception as e:
-            print(f"Erreur lors de l'ouverture du fichier: {e}")
+            logger.error("Failed to open record file: %s", e)
             self.record_file_open = False
 
     def close_record_file(self):
@@ -248,26 +250,14 @@ class DeltaTXiStoreData:
 
     def rotate_file_if_needed(self):
         """Vérifie si le fichier doit être tourné et le fait si nécessaire"""
+        logger = logging.getLogger('cosma.acquisition')
         if self.current_file_size >= self.max_file_size:
-            # Fermer le fichier actuel
             old_filename = self.record_filename
             old_size_mb = self.current_file_size / (1024 * 1024)
             self.close_record_file()
-            
-            # Message de log pour la rotation
-            rotation_msg = f"Rotation du fichier: {old_filename} ({old_size_mb:.1f} MB) → "
-            
-            # Ouvrir un nouveau fichier avec le même timestamp de base
-            self.open_record_file(new_session=False)
-            
-            rotation_msg += f"{self.record_filename}"
-            
-            # Log selon le contexte (GUI ou CLI)
-            if hasattr(self, 'gui_instance') and self.gui_instance:
-                self.gui_instance.log_message(rotation_msg)
-            else:
-                print(rotation_msg)
-            
+            work_dir = getattr(self, '_work_dir', None)
+            self.open_record_file(new_session=False, work_dir=work_dir)
+            logger.info("File rotation: %s (%.1f MB) → %s", old_filename, old_size_mb, self.record_filename)
             return True
         return False
 
@@ -424,7 +414,7 @@ class DeltaTXiStoreData:
             return
 
         try:
-            if hasattr(self, '_ping_mono'):
+            if self._ping_mono > 0:
                 combined_data = self.pymavlink_collector.get_nav_for_ping(self._ping_mono)
             else:
                 combined_data = self.pymavlink_collector.get_combined_data()
@@ -799,75 +789,73 @@ class DeltaTXiStoreData:
         with open("DeltaT_Xi_StoreData.INI", 'w') as configfile:
             config.write(configfile)
 
-    def run_with_gui(self, gui_instance):
-        """Version de run compatible avec l'interface graphique avec intégration GPS/IMU"""
-        print(f"IP Address: {self.ip_addr}")
-        print(f"Port:       {self.port}")
-        print(f"Range:      {self.range}m")
-        print(f"Gain:       {self.gain}dB")
-        if self.enable_mavlink:
-            print(f"pymavlink: {self.mavlink_connection}")
-        else:
-            print("pymavlink: Désactivé")
-        
-        # Stocker la référence GUI pour les logs
-        self.gui_instance = gui_instance
-        
-        # Lire la configuration
+    def _acquisition_loop(self, stop_event, work_dir):
+        """Core acquisition loop used by both CLI and GUI modes."""
+        logger = logging.getLogger('cosma.acquisition')
+        self._work_dir = work_dir
+        logger.info("Acquisition starting: %s:%d, %dm, %ddB", self.ip_addr, self.port, self.range, self.gain)
+
         self.read_ini_file()
-        
+
         try:
-            # Créer le socket
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.sock.settimeout(10.0)
-            
-            # Se connecter
-            gui_instance.log_message(f"Connexion à {self.ip_addr}:{self.port}...")
+            logger.info("Connecting to %s:%d...", self.ip_addr, self.port)
             self.sock.connect((self.ip_addr, self.port))
-            gui_instance.log_message("Connexion établie!")
-            
-            # Ouvrir le fichier d'enregistrement
-            self.open_record_file()
-            gui_instance.log_message(f"Fichier d'enregistrement ouvert: {self.record_filename}")
-            
-            gui_instance.log_message("Acquisition démarrée - Appuyez sur Arrêter pour terminer")
-            
-            # Boucle principale
+            logger.info("Connected.")
+        except Exception as e:
+            logger.error("Connection failed: %s", e)
+            return
+
+        try:
+            self.open_record_file(work_dir=work_dir)
+
             recv = False
-            while gui_instance.is_running:
+            while not stop_event.is_set():
                 if self.send_packet_number == 0:
                     self.get_date_time()
-                    gui_instance.log_message(f"Envoi des commutateurs... {self.range}m, {self.gain}dB")
 
                 if self.send_tcp_sonar_switches_imxd():
+                    if self.send_packet_number == 0:
+                        self._ping_mono = time.monotonic()
                     recv = False
                     if self.recv_tcp_sonar_data_imxu():
                         if self.validate_imxu(self.ser_buf_tcp, self.send_packet_number):
                             recv = True
                             self.recv_packet_number = struct.unpack_from('<H', self.ser_buf_tcp, 8)[0]
-
                             for i in range(self.nToRead_tcp):
                                 self.raw_sonar_packets[self.raw_sonar_packets_ctr] = self.ser_buf_tcp[i]
                                 self.raw_sonar_packets_ctr += 1
-
-                            if hasattr(self, 'gui_instance') and self.gui_instance:
-                                self.gui_instance.log_message(f"Données IMXU reçues: packet {self.recv_packet_number}")
+                        else:
+                            logger.warning("IMXU validation failed at packet %d, resetting ping state", self.send_packet_number)
+                            self._reset_ping_state()
+                            continue
 
                 if self.recv_packet_number >= self.max_packet_number:
-                    self._ping_mono = time.monotonic()
                     self.calc_period()
                     self.total_raw_sonar_packets = self.raw_sonar_packets_ctr
 
+                    if self.enable_mavlink:
+                        self.update_gps_imu_data()
+
                     if self.record_file_open:
                         self.write_ping_to_file()
+                        self.rotate_file_if_needed()
 
-                        log_msg = f"Ping #{self.ping_number} enregistré - {self.nRecBytes//1024} kbytes (fichier: {self.current_file_size/(1024*1024):.1f} MB)"
-                        if self.enable_mavlink and self.current_gps_data['lat'] != 0.0:
-                            gps_age = self.current_gps_data.get('gps_age', 0.0)
-                            attitude_age = self.current_gps_data.get('attitude_age', 0.0)
-                            log_msg += f" (GPS: {self.current_gps_data['lat']:.6f}, {self.current_gps_data['lon']:.6f}, Alt: {self.current_gps_data['alt']:.1f}m)"
-                            log_msg += f" [GPS âge: {gps_age:.3f}s, IMU âge: {attitude_age:.3f}s @ {self.mavlink_collection_rate_hz}Hz]"
-                        gui_instance.log_message(log_msg)
+                    self._status = {
+                        'ping_number': self.ping_number,
+                        'file_size': self.current_file_size,
+                        'filename': self.record_filename,
+                        'connected': True,
+                        'recording': self.record_file_open,
+                        'gps_lat': self.current_gps_data.get('lat', 0.0),
+                        'gps_lon': self.current_gps_data.get('lon', 0.0),
+                        'gps_age': self.current_gps_data.get('gps_age', 0.0),
+                        'attitude_age': self.current_gps_data.get('attitude_age', 0.0),
+                    }
+                    logger.info("Ping #%d recorded (%d kB, file: %.1f MB)",
+                                self.ping_number, self.nRecBytes // 1024,
+                                self.current_file_size / (1024 * 1024))
 
                     self.ping_number += 1
                     self._reset_ping_state()
@@ -877,102 +865,45 @@ class DeltaTXiStoreData:
                         self.send_packet_number += 1
                     if self.send_packet_number > self.max_packet_number:
                         self.send_packet_number = 0
-                
+
         except Exception as e:
-            gui_instance.log_message(f"Erreur: {e}")
+            logger.error("Acquisition error: %s", e)
         finally:
-            # Nettoyage
             if self.record_file_open:
                 self.close_record_file()
-                gui_instance.log_message("Fichier d'enregistrement fermé")
-            
             if self.sock:
                 self.sock.close()
-                gui_instance.log_message("Connexion fermée")
-            
-            # Sauvegarder la configuration
+                self.sock = None
+            self._status['connected'] = False
+            self._status['recording'] = False
             self.write_ini_file()
-            
-            gui_instance.log_message("Acquisition terminée")
+            logger.info("Acquisition stopped.")
+
+    def run_with_gui(self, gui_instance):
+        """Transitional bridge: monitors gui_instance.is_running, delegates to _acquisition_loop."""
+        self.gui_instance = gui_instance
+        stop = threading.Event()
+
+        def _watch_gui():
+            while not stop.is_set():
+                if not gui_instance.is_running:
+                    stop.set()
+                    return
+                time.sleep(0.1)
+
+        watcher = threading.Thread(target=_watch_gui, daemon=True)
+        watcher.start()
+        self._acquisition_loop(stop, os.getcwd())
+        gui_instance.log_message("Acquisition terminée")
 
     def run(self):
-        """Fonction principale"""
-        print(f"IP Address: {self.ip_addr}")
-        print(f"Port:       {self.port}")
-        print(f"Range:      {self.range}m")
-        print(f"Gain:       {self.gain}dB")
-        
-        # Lire la configuration
-        self.read_ini_file()
-        
+        """CLI entry point — delegates to _acquisition_loop."""
+        stop = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
         try:
-            # Créer le socket
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.sock.settimeout(10.0)
-            
-            # Se connecter
-            print(f"Connexion à {self.ip_addr}:{self.port}...")
-            self.sock.connect((self.ip_addr, self.port))
-            print("Connexion établie!")
-            
-            # Ouvrir le fichier d'enregistrement
-            self.open_record_file()
-            
-            print("\nAppuyez sur Ctrl+C pour arrêter...")
-            
-            # Boucle principale
-            recv = False
-            while True:
-                if self.send_packet_number == 0:
-                    self.get_date_time()
-                    print(f"\n\nEnvoi des commutateurs...    {self.range}m, {self.gain}dB")
-
-                if self.send_tcp_sonar_switches_imxd():
-                    recv = False
-                    if self.recv_tcp_sonar_data_imxu():
-                        if self.validate_imxu(self.ser_buf_tcp, self.send_packet_number):
-                            recv = True
-                            self.recv_packet_number = struct.unpack_from('<H', self.ser_buf_tcp, 8)[0]
-
-                            for i in range(self.nToRead_tcp):
-                                self.raw_sonar_packets[self.raw_sonar_packets_ctr] = self.ser_buf_tcp[i]
-                                self.raw_sonar_packets_ctr += 1
-
-                            print(f"Données IMXU reçues: packet {self.recv_packet_number}")
-
-                if self.recv_packet_number >= self.max_packet_number:
-                    self._ping_mono = time.monotonic()
-                    self.calc_period()
-                    self.total_raw_sonar_packets = self.raw_sonar_packets_ctr
-
-                    if self.record_file_open:
-                        self.write_ping_to_file()
-
-                    self.ping_number += 1
-                    self._reset_ping_state()
-
-                if recv:
-                    if self.recv_packet_number == self.send_packet_number:
-                        self.send_packet_number += 1
-                    if self.send_packet_number > self.max_packet_number:
-                        self.send_packet_number = 0
-                
+            self._acquisition_loop(stop, os.getcwd())
         except KeyboardInterrupt:
-            print("\n\nArrêt demandé par l'utilisateur...")
-        except Exception as e:
-            print(f"\nErreur: {e}")
-        finally:
-            # Nettoyage
-            if self.record_file_open:
-                self.close_record_file()
-            
-            if self.sock:
-                self.sock.close()
-            
-            # Sauvegarder la configuration
-            self.write_ini_file()
-            
-            print("\nProgramme terminé.")
+            stop.set()
 
 def main():
     parser = argparse.ArgumentParser(description='DeltaT Xi StoreData - Communication avec sonar multibeam 837AXi/837BXi avec intégration GPS/IMU')
