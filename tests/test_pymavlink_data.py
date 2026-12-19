@@ -1,5 +1,6 @@
 """Tests for pymavlink_data.py single-pass message collection."""
 
+import collections
 import time
 import math
 import threading
@@ -88,6 +89,9 @@ def make_collector(messages):
         'timestamp': 0.0,
     }
     collector._last_heartbeat_time = time.time()
+    collector._prefer_global_pos = False
+    collector._last_cog = 0.0
+    collector._nav_buffer = collections.deque(maxlen=50)
     collector.collection_rate_hz = 5.0
     collector._collection_running = False
     collector._collection_thread = None
@@ -151,6 +155,111 @@ class TestCourseSeparation:
         collector._collect_all_data()
         gps = collector.get_gps_data()
         assert gps['course'] == pytest.approx(180.0)
+
+
+class TestGpsSourcePersistence:
+    def test_global_pos_preferred_after_first_receipt(self):
+        """I2: Once GLOBAL_POSITION_INT is seen, GPS_RAW_INT must not replace GPS data."""
+        collector = make_collector([])
+        collector.mav = MockMavConnection([make_global_position_int(lat=450000000, hdg=14200)])
+        collector._collect_all_data()
+        collector.mav = MockMavConnection([make_gps_raw_int(lat=460000000, cog=27000)])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['lat'] == pytest.approx(45.0), "GPS_RAW_INT must NOT replace GLOBAL_POSITION_INT"
+        assert gps['heading_valid'] is True, "heading_valid must persist"
+
+
+class TestCogMerge:
+    def test_cog_merged_when_global_pos_active(self):
+        """I3: GPS_RAW_INT.cog populates course even when GLOBAL_POSITION_INT is the GPS source."""
+        collector = make_collector([
+            make_global_position_int(hdg=14200),
+            make_gps_raw_int(cog=27000),
+        ])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['heading'] == pytest.approx(142.0)
+        assert gps['course'] == pytest.approx(270.0)
+
+    def test_cog_works_alone(self):
+        """RF4: GPS_RAW_INT.cog still works when no GLOBAL_POSITION_INT at all."""
+        collector = make_collector([make_gps_raw_int(cog=9000)])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['course'] == pytest.approx(90.0)
+
+    def test_cog_unknown_sentinel_ignored(self):
+        """Review I1: cog=65535 (UINT16_MAX) means unknown — must not store 655.35."""
+        collector = make_collector([
+            make_global_position_int(hdg=14200),
+            make_gps_raw_int(cog=65535),
+        ])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['course'] == pytest.approx(0.0), "Unknown COG must not write 655.35"
+
+
+class TestTestConnection:
+    def test_connection_does_not_consume_messages(self):
+        """I4+RF5: test_connection must not call recv_match."""
+        msgs = [make_heartbeat(), make_global_position_int(), make_attitude()]
+        collector = make_collector(msgs)
+        collector._last_heartbeat_time = time.time()
+        result = collector.test_connection()
+        assert result is True
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['lat'] != 0.0, "Messages must not have been consumed by test_connection"
+
+
+class TestIsConnected:
+    def test_is_connected_does_not_consume_messages(self):
+        """M4: is_connected must not call recv_match."""
+        msgs = [make_global_position_int(lat=450000000)]
+        collector = make_collector(msgs)
+        collector._last_heartbeat_time = time.time()
+        assert collector.is_connected() is True
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['lat'] == pytest.approx(45.0)
+
+
+class TestNavBuffer:
+    def test_buffer_populated_after_drain(self):
+        collector = make_collector([make_global_position_int(), make_attitude()])
+        collector._collect_all_data()
+        assert len(collector._nav_buffer) >= 1
+
+    def test_buffer_maxlen_enforced(self):
+        collector = make_collector([])
+        for _ in range(60):
+            collector.mav = MockMavConnection([make_global_position_int(), make_attitude()])
+            collector._collect_all_data()
+        assert len(collector._nav_buffer) <= 50
+
+    def test_nearest_timestamp_selection(self):
+        """Nav sample closest in monotonic time is returned."""
+        collector = make_collector([])
+        import collections as _collections
+        collector._nav_buffer = _collections.deque(maxlen=50)
+        for i, mono in enumerate([10.0, 10.2, 10.4]):
+            collector._nav_buffer.append({
+                'gps': {'lat': float(i), 'lon': 0.0, 'alt': 0.0, 'heading': 0.0,
+                        'heading_valid': False, 'speed': 0.0, 'course': 0.0, 'timestamp': mono},
+                'attitude': {'roll': 0.0, 'pitch': 0.0, 'yaw': 0.0, 'timestamp': mono},
+                'mono': mono, 'wall': mono + 1000.0,
+            })
+        result = collector.get_nav_for_ping(10.15)
+        assert result['gps']['lat'] == pytest.approx(1.0), "Should pick sample at mono=10.2"
+
+    def test_empty_buffer_returns_latest(self):
+        """RF1: Empty buffer must return latest cached, not crash."""
+        collector = make_collector([make_global_position_int(lat=450000000)])
+        collector._collect_all_data()
+        collector._nav_buffer.clear()
+        result = collector.get_nav_for_ping(99.0)
+        assert result['gps']['lat'] == pytest.approx(45.0)
 
 
 class TestCombinedData:

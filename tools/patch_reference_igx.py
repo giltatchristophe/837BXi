@@ -41,24 +41,7 @@ def patch_ping(buf, offset):
         buf[offset + 453] = 0
         buf[offset + 454] = 0
 
-    month_map = {
-        b'Jan': b'01', b'Feb': b'02', b'Mar': b'03', b'Apr': b'04',
-        b'May': b'05', b'Jun': b'06', b'Jul': b'07', b'Aug': b'08',
-        b'Sep': b'09', b'Oct': b'10', b'Nov': b'11', b'Dec': b'12',
-        b'JAN': b'01', b'FEB': b'02', b'MAR': b'03', b'APR': b'04',
-        b'MAY': b'05', b'JUN': b'06', b'JUL': b'07', b'AUG': b'08',
-        b'SEP': b'09', b'OCT': b'10', b'NOV': b'11', b'DEC': b'12',
-    }
-    disk_date_month = bytes(buf[offset + 12: offset + 15])
-    if disk_date_month in month_map:
-        pass
-    else:
-        day_str = bytes(buf[offset + 10: offset + 12])
-        month_abbr = bytes(buf[offset + 12: offset + 15])
-        corrected = month_map.get(month_abbr, None)
-        if corrected:
-            buf[offset + 12] = corrected[0]
-            buf[offset + 13] = corrected[1]
+    # Month bytes are already numeric digits in the reference file
 
 
 def main():

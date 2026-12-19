@@ -4,6 +4,7 @@ pymavlink_data.py - Module pour récupérer les données GPS et IMU via pymavlin
 Alternative à mavlink2rest
 """
 
+import collections
 import time
 import math
 import threading
@@ -38,6 +39,9 @@ class PymavlinkDataCollector:
             'timestamp': 0.0,
         }
         self._last_heartbeat_time = 0.0
+        self._prefer_global_pos = False
+        self._last_cog = 0.0
+        self._nav_buffer = collections.deque(maxlen=50)
         
         # Thread de collecte continue
         self._collection_thread = None
@@ -130,8 +134,9 @@ class PymavlinkDataCollector:
         if not self.mav or not self.connected:
             return
 
-        got_global_pos = False
+        got_global_pos = self._prefer_global_pos
         got_attitude = False
+        cog_updated = False
 
         while True:
             try:
@@ -149,6 +154,7 @@ class PymavlinkDataCollector:
 
             elif msg_type == 'GLOBAL_POSITION_INT':
                 got_global_pos = True
+                self._prefer_global_pos = True
                 lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
                 lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
                 alt = msg.relative_alt / 1000 if hasattr(msg, 'relative_alt') else 0.0
@@ -165,26 +171,30 @@ class PymavlinkDataCollector:
                 gps_data = {
                     'lat': lat, 'lon': lon, 'alt': alt,
                     'heading': heading, 'heading_valid': heading_valid,
-                    'speed': speed, 'course': 0.0,
+                    'speed': speed, 'course': self._last_cog,
                     'timestamp': time.time(),
                 }
                 with self._data_lock:
                     self.last_gps_data = gps_data
 
-            elif msg_type == 'GPS_RAW_INT' and not got_global_pos:
-                lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
-                lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
-                alt = msg.alt / 1000 if hasattr(msg, 'alt') else 0.0
-                speed = msg.vel / 100 if hasattr(msg, 'vel') else 0.0
-                course = msg.cog / 100 if hasattr(msg, 'cog') else 0.0
-                gps_data = {
-                    'lat': lat, 'lon': lon, 'alt': alt,
-                    'heading': 0.0, 'heading_valid': False,
-                    'speed': speed, 'course': course,
-                    'timestamp': time.time(),
-                }
-                with self._data_lock:
-                    self.last_gps_data = gps_data
+            elif msg_type == 'GPS_RAW_INT':
+                cog_raw = msg.cog if hasattr(msg, 'cog') else 65535
+                if cog_raw != 65535:
+                    self._last_cog = cog_raw / 100.0
+                    cog_updated = True
+                if not got_global_pos:
+                    lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
+                    lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
+                    alt = msg.alt / 1000 if hasattr(msg, 'alt') else 0.0
+                    speed = msg.vel / 100 if hasattr(msg, 'vel') else 0.0
+                    gps_data = {
+                        'lat': lat, 'lon': lon, 'alt': alt,
+                        'heading': 0.0, 'heading_valid': False,
+                        'speed': speed, 'course': self._last_cog,
+                        'timestamp': time.time(),
+                    }
+                    with self._data_lock:
+                        self.last_gps_data = gps_data
 
             elif msg_type == 'ATTITUDE':
                 got_attitude = True
@@ -208,7 +218,43 @@ class PymavlinkDataCollector:
                 }
                 with self._data_lock:
                     self.last_attitude_data = attitude_data
-    
+
+        if cog_updated and self._prefer_global_pos:
+            with self._data_lock:
+                self.last_gps_data['course'] = self._last_cog
+
+        with self._data_lock:
+            if self.last_gps_data or self.last_attitude_data:
+                self._nav_buffer.append({
+                    'gps': dict(self.last_gps_data) if self.last_gps_data else {},
+                    'attitude': dict(self.last_attitude_data) if self.last_attitude_data else {},
+                    'mono': time.monotonic(),
+                    'wall': time.time(),
+                })
+
+    def get_nav_for_ping(self, ping_mono: float) -> Dict[str, Any]:
+        """Return the nav snapshot nearest to ping_mono (monotonic clock)."""
+        with self._data_lock:
+            if self._nav_buffer:
+                best = min(self._nav_buffer, key=lambda e: abs(e['mono'] - ping_mono))
+            else:
+                now = time.time()
+                best = {
+                    'gps': dict(self.last_gps_data) if self.last_gps_data else {},
+                    'attitude': dict(self.last_attitude_data) if self.last_attitude_data else {},
+                    'mono': time.monotonic(),
+                    'wall': now,
+                }
+            now = time.time()
+            gps_ts = best['gps'].get('timestamp', 0.0)
+            att_ts = best['attitude'].get('timestamp', 0.0)
+            return {
+                'gps': dict(best['gps']),
+                'attitude': dict(best['attitude']),
+                'gps_age': now - gps_ts if gps_ts else float('inf'),
+                'attitude_age': now - att_ts if att_ts else float('inf'),
+            }
+
     def get_gps_data(self) -> Optional[Dict[str, float]]:
         """Récupère les dernières données GPS collectées"""
         with self._data_lock:
@@ -238,17 +284,10 @@ class PymavlinkDataCollector:
         return combined_data
     
     def test_connection(self) -> bool:
-        """Teste la connexion MAVLink"""
-        if not self.is_connected():
-            return self.connect()
-        
-        try:
-            # Essayer de recevoir un heartbeat
-            heartbeat = self.mav.recv_match(type='HEARTBEAT', blocking=True, timeout=2)
-            return heartbeat is not None
-        except:
-            self.connected = False
-            return False
+        """Teste la connexion MAVLink sans consommer de messages."""
+        if self.is_connected():
+            return True
+        return self.connect()
     
     def close(self):
         """Ferme la connexion MAVLink et arrête la collecte continue"""

@@ -156,6 +156,15 @@ class TestLegacyPRH:
         )
         assert header[446] == 0, "sensor type must be 0 when PRH skipped due to NaN"
 
+    def test_legacy_prh_small_negative_values(self):
+        """M5: Near-zero negative pitch (-0.1) must encode correctly, not wrap."""
+        header = build_test_header(pitch=-0.1, roll=-0.1, heading=0.1,
+                                    heading_valid=True, attitude_age=0.5)
+        assert header[446] == 4  # TSS1
+        pitch_raw = struct.unpack_from('<H', header, 447)[0]
+        expected = int(-0.1 * 65536 / 360.0 + 65536)
+        assert pitch_raw == expected
+
 
 class TestUpdateGpsImuData:
     def test_course_not_overwritten_by_heading(self):
