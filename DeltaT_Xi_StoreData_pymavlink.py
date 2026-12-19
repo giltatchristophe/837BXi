@@ -36,7 +36,7 @@ except ImportError:
     MAVLINK_AVAILABLE = False
     print("Warning: pymavlink not available. GPS/IMU integration disabled.")
 
-VERSIONINFO = "Xi_StoreData v1.04 Python (pymavlink GPS/IMU Integration)"
+VERSIONINFO = "Xi_StoreData v1.05 Python (pymavlink GPS/IMU Integration)"
 
 class DeltaTXiStoreData:
     def __init__(self, ip_addr="192.168.0.2", port=4040, range_m=100, gain_db=5, 
