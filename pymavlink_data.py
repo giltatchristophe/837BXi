@@ -178,9 +178,10 @@ class PymavlinkDataCollector:
                     self.last_gps_data = gps_data
 
             elif msg_type == 'GPS_RAW_INT':
-                cog = msg.cog / 100 if hasattr(msg, 'cog') else 0.0
-                self._last_cog = cog
-                cog_updated = True
+                cog_raw = msg.cog if hasattr(msg, 'cog') else 65535
+                if cog_raw != 65535:
+                    self._last_cog = cog_raw / 100.0
+                    cog_updated = True
                 if not got_global_pos:
                     lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
                     lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
@@ -189,7 +190,7 @@ class PymavlinkDataCollector:
                     gps_data = {
                         'lat': lat, 'lon': lon, 'alt': alt,
                         'heading': 0.0, 'heading_valid': False,
-                        'speed': speed, 'course': cog,
+                        'speed': speed, 'course': self._last_cog,
                         'timestamp': time.time(),
                     }
                     with self._data_lock:
@@ -248,8 +249,8 @@ class PymavlinkDataCollector:
             gps_ts = best['gps'].get('timestamp', 0.0)
             att_ts = best['attitude'].get('timestamp', 0.0)
             return {
-                'gps': best['gps'],
-                'attitude': best['attitude'],
+                'gps': dict(best['gps']),
+                'attitude': dict(best['attitude']),
                 'gps_age': now - gps_ts if gps_ts else float('inf'),
                 'attitude_age': now - att_ts if att_ts else float('inf'),
             }

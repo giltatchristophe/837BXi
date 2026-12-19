@@ -189,6 +189,16 @@ class TestCogMerge:
         gps = collector.get_gps_data()
         assert gps['course'] == pytest.approx(90.0)
 
+    def test_cog_unknown_sentinel_ignored(self):
+        """Review I1: cog=65535 (UINT16_MAX) means unknown — must not store 655.35."""
+        collector = make_collector([
+            make_global_position_int(hdg=14200),
+            make_gps_raw_int(cog=65535),
+        ])
+        collector._collect_all_data()
+        gps = collector.get_gps_data()
+        assert gps['course'] == pytest.approx(0.0), "Unknown COG must not write 655.35"
+
 
 class TestTestConnection:
     def test_connection_does_not_consume_messages(self):
