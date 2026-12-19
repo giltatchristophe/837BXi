@@ -146,3 +146,10 @@ class TestLegacyPRH:
     def test_legacy_prh_zeros_when_no_attitude(self):
         header = build_test_header(attitude_age=0.0, attitude_timestamp=0.0)
         assert header[446] == 0, "sensor type must be 0 when no attitude"
+
+
+class TestExternalSensors:
+    def test_no_external_sensor_data(self):
+        header = build_test_header(heading=142.0, heading_valid=True)
+        ext_len = struct.unpack_from('<I', header, 107)[0]
+        assert ext_len == 0

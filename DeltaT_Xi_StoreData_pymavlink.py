@@ -431,59 +431,6 @@ class DeltaTXiStoreData:
         except Exception as e:
             print(f"Erreur lors de la mise à jour des données GPS/IMU: {e}")
 
-    def create_external_sensor_data(self):
-        """Crée les données de capteurs externes avec le heading MAVLink"""
-        # Structure des capteurs externes selon le format IGX
-        # Format: Header + Timestamp + Data
-        
-        external_data = bytearray()
-        
-        if self.enable_mavlink and self.current_gps_data['heading'] != 0.0:
-            # Header du capteur externe (16 bytes)
-            sensor_header = bytearray(16)
-            
-            # Sensor ID (4 bytes) - Utilisons un ID unique pour MAVLink heading
-            struct.pack_into('<I', sensor_header, 0, 0x4D41564C)  # "MAVL" en ASCII
-            
-            # Data Length (4 bytes) - Taille des données qui suivent
-            data_length = 20  # Timestamp (8) + Heading (4) + Status (4) + Reserved (4)
-            struct.pack_into('<I', sensor_header, 4, data_length)
-            
-            # Sensor Type (2 bytes) - 1 = Compass/Heading
-            struct.pack_into('<H', sensor_header, 8, 1)
-            
-            # Sensor Status (2 bytes) - 1 = Valid
-            sensor_status = 1 if self.current_gps_data['heading'] != 0.0 else 0
-            struct.pack_into('<H', sensor_header, 10, sensor_status)
-            
-            # Reserved (4 bytes)
-            struct.pack_into('<I', sensor_header, 12, 0)
-            
-            # Données du capteur (20 bytes)
-            sensor_data = bytearray(20)
-            
-            # Timestamp (8 bytes) - Utiliser le timestamp du ping
-            current_time = datetime.datetime.now()
-            timestamp_ms = int(current_time.timestamp() * 1000)
-            struct.pack_into('<Q', sensor_data, 0, timestamp_ms)
-            
-            # Heading en degrés (4 bytes float)
-            struct.pack_into('<f', sensor_data, 8, self.current_gps_data['heading'])
-            
-            # Quality indicator (4 bytes) - Âge des données GPS
-            gps_age = self.current_gps_data.get('gps_age', 0.0)
-            quality = max(0, min(100, int(100 - gps_age * 10)))  # Qualité basée sur l'âge
-            struct.pack_into('<I', sensor_data, 12, quality)
-            
-            # Reserved (4 bytes)
-            struct.pack_into('<I', sensor_data, 16, 0)
-            
-            # Assembler les données complètes
-            external_data.extend(sensor_header)
-            external_data.extend(sensor_data)
-        
-        return external_data
-
     def calc_period(self):
         """Calcule la période entre les pings"""
         now = datetime.datetime.now()
@@ -527,8 +474,7 @@ class DeltaTXiStoreData:
         num_internal_sensor_bytes = 0
         
         # Préparer les données de capteurs externes (heading MAVLink)
-        external_sensor_data = self.create_external_sensor_data()
-        num_external_sensor_bytes = len(external_sensor_data)
+        num_external_sensor_bytes = 0
         
         num_sonar_bytes = self.total_raw_sonar_packets
         
@@ -763,13 +709,6 @@ class DeltaTXiStoreData:
             if i < len(self.raw_sonar_packets):
                 pbBuf[pbctr + i] = self.raw_sonar_packets[i]
         
-        # External Sensor Data - Ajouter les données de capteurs externes
-        if num_external_sensor_bytes > 0:
-            external_data_offset = num_ping_file_header_bytes + num_device_offset_bytes + num_sonar_bytes + num_internal_sensor_bytes
-            for i in range(num_external_sensor_bytes):
-                if i < len(external_sensor_data):
-                    pbBuf[external_data_offset + i] = external_sensor_data[i]
-        
         # Écrire dans le fichier
         try:
             self.record_file.write(pbBuf)
@@ -784,8 +723,6 @@ class DeltaTXiStoreData:
                 attitude_age = self.current_gps_data.get('attitude_age', 0.0)
                 log_msg += f" (GPS: {self.current_gps_data['lat']:.6f}, {self.current_gps_data['lon']:.6f}, Alt: {self.current_gps_data['alt']:.1f}m)"
                 log_msg += f" [GPS âge: {gps_age:.3f}s, IMU âge: {attitude_age:.3f}s]"
-                if num_external_sensor_bytes > 0:
-                    log_msg += f" [Capteur externe: Heading {self.current_gps_data['heading']:.1f}°, {num_external_sensor_bytes} bytes]"
             
             if hasattr(self, 'gui_instance') and self.gui_instance:
                 self.gui_instance.log_message(log_msg)
