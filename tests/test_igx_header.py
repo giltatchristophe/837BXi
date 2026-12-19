@@ -148,6 +148,52 @@ class TestLegacyPRH:
         assert header[446] == 0, "sensor type must be 0 when no attitude"
 
 
+    def test_legacy_prh_nan_does_not_crash(self):
+        """NaN heading must not crash the writer (C1 fix)."""
+        header = build_test_header(
+            heading=float('nan'), heading_valid=True,
+            pitch=float('nan'), roll=0.0, attitude_age=0.5
+        )
+        assert header[446] == 0, "sensor type must be 0 when PRH skipped due to NaN"
+
+
+class TestUpdateGpsImuData:
+    def test_course_not_overwritten_by_heading(self):
+        """I6: update_gps_imu_data must not copy heading into course."""
+        from DeltaT_Xi_StoreData_pymavlink import DeltaTXiStoreData
+        from unittest.mock import MagicMock
+
+        with patch('DeltaT_Xi_StoreData_pymavlink.MAVLINK_AVAILABLE', False):
+            store = DeltaTXiStoreData.__new__(DeltaTXiStoreData)
+            store.enable_mavlink = True
+            store.current_gps_data = {
+                'lat': 0.0, 'lon': 0.0, 'alt': 0.0,
+                'heading': 0.0, 'heading_valid': False,
+                'roll': 0.0, 'pitch': 0.0,
+                'speed': 0.0, 'course': 0.0, 'yaw': 0.0,
+            }
+            mock_collector = MagicMock()
+            mock_collector.get_combined_data.return_value = {
+                'gps': {
+                    'lat': 45.0, 'lon': 2.3, 'heading': 142.0,
+                    'heading_valid': True, 'speed': 1.5, 'course': 180.0,
+                    'timestamp': 1000.0,
+                },
+                'attitude': {
+                    'roll': 0.5, 'pitch': -1.0, 'yaw': 140.0,
+                    'timestamp': 1000.0,
+                },
+                'gps_age': 0.5,
+                'attitude_age': 0.3,
+            }
+            store.pymavlink_collector = mock_collector
+            store.update_gps_imu_data()
+            assert store.current_gps_data['heading'] == 142.0
+            assert store.current_gps_data['course'] == 180.0
+            assert store.current_gps_data['pitch'] == -1.0
+            assert store.current_gps_data['roll'] == 0.5
+
+
 class TestExternalSensors:
     def test_no_external_sensor_data(self):
         header = build_test_header(heading=142.0, heading_valid=True)

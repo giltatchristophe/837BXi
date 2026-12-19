@@ -505,10 +505,11 @@ class DeltaTXiStoreData:
         pbBuf[11] = ord(self.disk_date[1])  # D
         pbBuf[12] = ord(month_str_formatted[0])  # M
         pbBuf[13] = ord(month_str_formatted[1])  # M
-        pbBuf[14] = ord(self.disk_date[7])  # Y
-        pbBuf[15] = ord(self.disk_date[8])  # Y
-        pbBuf[16] = ord(self.disk_date[9])  # Y
-        pbBuf[17] = ord(self.disk_date[10])  # Y
+        year_str = f"{self._now.year:04d}"
+        pbBuf[14] = ord(year_str[0])  # Y
+        pbBuf[15] = ord(year_str[1])  # Y
+        pbBuf[16] = ord(year_str[2])  # Y
+        pbBuf[17] = ord(year_str[3])  # Y
         pbBuf[18] = ord(self.disk_time[0])  # H
         pbBuf[19] = ord(self.disk_time[1])  # H
         pbBuf[20] = ord(self.disk_time[3])  # M
@@ -690,17 +691,23 @@ class DeltaTXiStoreData:
 
         # Legacy PRH (bytes 446-454)
         if sb3 & 0x02:
-            pbBuf[446] = 4  # TSS1
-            for field_val, offset in [(self.current_gps_data['pitch'], 447),
-                                      (self.current_gps_data['roll'], 449),
-                                      (self.current_gps_data['heading'], 451)]:
-                if field_val < 0.0:
-                    raw = int(field_val * 65536 / 360.0 + 65536)
-                else:
-                    raw = int(field_val * 65536 / 360.0)
-                struct.pack_into('<H', pbBuf, offset, raw & 0xFFFF)
-            pbBuf[453] = 0
-            pbBuf[454] = 0
+            prh_vals = (self.current_gps_data['pitch'],
+                        self.current_gps_data['roll'],
+                        self.current_gps_data['heading'])
+            if all(math.isfinite(v) for v in prh_vals):
+                pbBuf[446] = 4  # TSS1
+                for field_val, offset in zip(prh_vals, (447, 449, 451)):
+                    if field_val < 0.0:
+                        raw = int(field_val * 65536 / 360.0 + 65536)
+                    else:
+                        raw = int(field_val * 65536 / 360.0)
+                    struct.pack_into('<H', pbBuf, offset, raw & 0xFFFF)
+                pbBuf[453] = 0
+                pbBuf[454] = 0
+            else:
+                sb3 &= ~0x02
+                sb3 &= ~0x08
+                pbBuf[65] = sb3
 
         # Raw Sonar Data - Copier exactement comme dans le code C
         pbctr = num_ping_file_header_bytes + num_device_offset_bytes

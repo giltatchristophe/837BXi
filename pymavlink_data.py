@@ -131,6 +131,7 @@ class PymavlinkDataCollector:
             return
 
         got_global_pos = False
+        got_attitude = False
 
         while True:
             try:
@@ -186,6 +187,7 @@ class PymavlinkDataCollector:
                     self.last_gps_data = gps_data
 
             elif msg_type == 'ATTITUDE':
+                got_attitude = True
                 roll = math.degrees(msg.roll) if hasattr(msg, 'roll') else 0.0
                 pitch = math.degrees(msg.pitch) if hasattr(msg, 'pitch') else 0.0
                 yaw = math.degrees(msg.yaw) if hasattr(msg, 'yaw') else 0.0
@@ -196,7 +198,7 @@ class PymavlinkDataCollector:
                 with self._data_lock:
                     self.last_attitude_data = attitude_data
 
-            elif msg_type == 'AHRS2':
+            elif msg_type == 'AHRS2' and not got_attitude:
                 roll = math.degrees(msg.roll) if hasattr(msg, 'roll') else 0.0
                 pitch = math.degrees(msg.pitch) if hasattr(msg, 'pitch') else 0.0
                 yaw = math.degrees(msg.yaw) if hasattr(msg, 'yaw') else 0.0
