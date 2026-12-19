@@ -1,0 +1,97 @@
+import pathlib
+import struct
+from cosma.p83_format import (
+    read_ping_header,
+    iterate_pings,
+    encode_pitch_roll,
+    encode_heading,
+    encode_speed,
+    inject_nav_into_ping,
+)
+
+TEST_83P = pathlib.Path("imagenex/files/test.83p")
+MATCHED_83P = pathlib.Path("exemple IGX/20250811-174022-0001.83P")
+
+
+def test_read_header_magic_and_version():
+    data = TEST_83P.read_bytes()
+    hdr = read_ping_header(data)
+    assert hdr.magic == b"83P"
+    assert hdr.version == 12
+    assert hdr.total_bytes == 1216
+    assert hdr.num_beams == 240
+    assert hdr.samples_per_beam == 500
+    assert hdr.acoustic_range_m == 30
+    assert hdr.frequency_khz == 260
+    assert hdr.sound_velocity_mps == 1500.0
+    assert hdr.sv_valid is True
+    assert hdr.sonar_type == 1
+    assert hdr.serial_number == 10563
+    assert hdr.intensity_included == 1
+    assert hdr.sample_rate == 1
+
+
+def test_iterate_pings_count():
+    pings = list(iterate_pings(TEST_83P))
+    assert len(pings) == 10
+    for idx, hdr, raw in pings:
+        assert len(raw) == 1216
+        assert hdr.ping_number == idx + 1
+
+
+def test_round_trip_byte_identical():
+    original = TEST_83P.read_bytes()
+    reassembled = bytearray()
+    for idx, hdr, raw in iterate_pings(TEST_83P):
+        reassembled.extend(raw)
+    assert bytes(reassembled) == original
+
+
+def test_encode_pitch_zero():
+    assert encode_pitch_roll(0.0, valid=False) == 900
+    assert encode_pitch_roll(0.0, valid=True) == 0x8384
+
+
+def test_encode_pitch_roll_negative():
+    assert encode_pitch_roll(-5.0, valid=True) == (850 | 0x8000)
+
+
+def test_encode_heading_142():
+    assert encode_heading(142.0, valid=True) == (1420 | 0x8000)
+
+
+def test_encode_heading_wrap_360():
+    assert encode_heading(359.96, valid=True) == (0 | 0x8000)
+
+
+def test_encode_speed_normal():
+    assert encode_speed(3.5) == 35
+
+
+def test_encode_speed_clamp():
+    assert encode_speed(30.0) == 255
+    assert encode_speed(-1.0) == 0
+
+
+def test_inject_heading_into_ping():
+    matched = MATCHED_83P.read_bytes()
+    ping = bytearray(matched[:2176])
+    assert struct.unpack_from(">H", ping, 68)[0] == 0
+
+    inject_nav_into_ping(
+        ping,
+        heading_deg=142.0, h_valid=True,
+        pitch_deg=0.0, p_valid=False,
+        roll_deg=0.0, r_valid=False,
+        speed_kn=0.04, course_deg=142.0,
+        sv_mps=1500.0, sv_valid=True,
+        heave_m=0.0, ext_flags=0x01,
+        ext_heading=142.0, ext_pitch=0.0, ext_roll=0.0,
+    )
+
+    assert struct.unpack_from(">H", ping, 68)[0] == 0x858C
+    assert ping[61] == 0
+    assert struct.unpack_from(">H", ping, 62)[0] == 1420
+    assert abs(struct.unpack_from("<f", ping, 146)[0] - 142.0) < 0.01
+    assert ping[137] == 0x01
+    assert ping[256:] == matched[256:2176]
