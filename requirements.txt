@@ -1,0 +1,21 @@
+# Dépendances Python pour DeltaT_Xi_StoreData_pymavlink.py
+# Installation: pip install -r requirements.txt
+
+# Communication MAVLink pour l'intégration GPS/IMU
+pymavlink>=2.4.37
+
+# Modules Python standard (inclus avec Python)
+# socket - Communication réseau
+# struct - Manipulation de données binaires  
+# datetime - Gestion des timestamps
+# os - Interface système
+# sys - Paramètres système
+# argparse - Parsing des arguments CLI
+# configparser - Lecture des fichiers INI
+# pathlib - Manipulation des chemins de fichiers
+# math - Fonctions mathématiques
+# time - Fonctions de temps
+# threading - Threading (utilisé par pymavlink_data.py)
+
+# Note: Les modules standard ne nécessitent pas d'installation
+# Seul pymavlink doit être installé via pip
