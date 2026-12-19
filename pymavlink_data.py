@@ -29,13 +29,15 @@ class PymavlinkDataCollector:
         self._data_lock = threading.Lock()
         self.last_gps_data = {
             'lat': 0.0, 'lon': 0.0, 'alt': 0.0,
-            'heading': 0.0, 'speed': 0.0, 'course': 0.0,
-            'timestamp': 0.0
+            'heading': 0.0, 'heading_valid': False,
+            'speed': 0.0, 'course': 0.0,
+            'timestamp': 0.0,
         }
         self.last_attitude_data = {
             'roll': 0.0, 'pitch': 0.0, 'yaw': 0.0,
-            'timestamp': 0.0
+            'timestamp': 0.0,
         }
+        self._last_heartbeat_time = 0.0
         
         # Thread de collecte continue
         self._collection_thread = None
@@ -77,17 +79,12 @@ class PymavlinkDataCollector:
             return False
     
     def is_connected(self) -> bool:
-        """Vérifie si la connexion est active"""
+        """Vérifie si la connexion est active via le dernier heartbeat reçu."""
         if not self.mav or not self.connected:
             return False
-        
-        try:
-            # Vérifier si on peut encore recevoir des données
-            self.mav.recv_match(type='HEARTBEAT', blocking=False, timeout=0.1)
-            return True
-        except:
-            self.connected = False
-            return False
+        if self._last_heartbeat_time == 0.0:
+            return self.connected
+        return (time.time() - self._last_heartbeat_time) < 5.0
     
     def start_continuous_collection(self):
         """Démarre la collecte continue de données MAVLink à 5Hz"""
@@ -117,123 +114,100 @@ class PymavlinkDataCollector:
         """Boucle principale de collecte des données MAVLink"""
         while self._collection_running and not self._stop_event.is_set():
             start_time = time.time()
-            
+
             try:
-                # Collecter les données GPS et IMU
-                self._collect_gps_data()
-                self._collect_attitude_data()
-                
+                self._collect_all_data()
             except Exception as e:
                 print(f"Erreur dans la boucle de collecte MAVLink: {e}")
-            
-            # Attendre pour maintenir la fréquence de 5Hz
+
             elapsed = time.time() - start_time
             sleep_time = self.collection_interval - elapsed
             if sleep_time > 0:
                 self._stop_event.wait(sleep_time)
-    
-    def _collect_gps_data(self):
-        """Collecte les données GPS (méthode interne pour le thread)"""
-        if not self.is_connected():
+
+    def _collect_all_data(self):
+        """Read all available MAVLink messages in one pass and dispatch by type."""
+        if not self.mav or not self.connected:
             return
-        
-        try:
-            # Essayer d'abord GLOBAL_POSITION_INT (plus complet)
-            gps_msg = self.mav.recv_match(type='GLOBAL_POSITION_INT', blocking=False, timeout=0.05)
-            
-            if gps_msg:
-                # Extraire les données
-                lat = gps_msg.lat / 1e7 if hasattr(gps_msg, 'lat') else 0.0
-                lon = gps_msg.lon / 1e7 if hasattr(gps_msg, 'lon') else 0.0
-                alt = gps_msg.relative_alt / 1000 if hasattr(gps_msg, 'relative_alt') else 0.0
-                
-                # Heading depuis le champ hdg
-                heading = gps_msg.hdg / 100 if hasattr(gps_msg, 'hdg') else 0.0
-                
-                # Vitesse depuis vx et vy
-                vx = gps_msg.vx / 100 if hasattr(gps_msg, 'vx') else 0.0  # cm/s -> m/s
-                vy = gps_msg.vy / 100 if hasattr(gps_msg, 'vy') else 0.0  # cm/s -> m/s
+
+        got_global_pos = False
+        got_attitude = False
+
+        while True:
+            try:
+                msg = self.mav.recv_match(type=None, blocking=False, timeout=0.05)
+            except Exception:
+                self.connected = False
+                return
+            if msg is None:
+                break
+
+            msg_type = msg.get_type()
+
+            if msg_type == 'HEARTBEAT':
+                self._last_heartbeat_time = time.time()
+
+            elif msg_type == 'GLOBAL_POSITION_INT':
+                got_global_pos = True
+                lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
+                lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
+                alt = msg.relative_alt / 1000 if hasattr(msg, 'relative_alt') else 0.0
+                vx = msg.vx / 100 if hasattr(msg, 'vx') else 0.0
+                vy = msg.vy / 100 if hasattr(msg, 'vy') else 0.0
                 speed = math.sqrt(vx**2 + vy**2)
-                
-                # Course (cap du navire)
-                course = heading  # Par défaut, le cap est le heading
-                
+                hdg_raw = msg.hdg if hasattr(msg, 'hdg') else 65535
+                if hdg_raw == 65535:
+                    heading = 0.0
+                    heading_valid = False
+                else:
+                    heading = hdg_raw / 100.0
+                    heading_valid = True
                 gps_data = {
                     'lat': lat, 'lon': lon, 'alt': alt,
-                    'heading': heading, 'speed': speed, 'course': course,
-                    'timestamp': time.time()
+                    'heading': heading, 'heading_valid': heading_valid,
+                    'speed': speed, 'course': 0.0,
+                    'timestamp': time.time(),
                 }
-                
                 with self._data_lock:
                     self.last_gps_data = gps_data
-                return
-            
-            # Si pas de GLOBAL_POSITION_INT, essayer GPS_RAW_INT
-            gps_msg = self.mav.recv_match(type='GPS_RAW_INT', blocking=False, timeout=0.05)
-            
-            if gps_msg:
-                lat = gps_msg.lat / 1e7 if hasattr(gps_msg, 'lat') else 0.0
-                lon = gps_msg.lon / 1e7 if hasattr(gps_msg, 'lon') else 0.0
-                alt = gps_msg.alt / 1000 if hasattr(gps_msg, 'alt') else 0.0
-                speed = gps_msg.vel / 100 if hasattr(gps_msg, 'vel') else 0.0  # cm/s -> m/s
-                course = gps_msg.cog / 100 if hasattr(gps_msg, 'cog') else 0.0  # centi-degrés -> degrés
-                
-                # Pour GPS_RAW_INT, on peut déduire le heading du course
-                heading = course
-                
+
+            elif msg_type == 'GPS_RAW_INT' and not got_global_pos:
+                lat = msg.lat / 1e7 if hasattr(msg, 'lat') else 0.0
+                lon = msg.lon / 1e7 if hasattr(msg, 'lon') else 0.0
+                alt = msg.alt / 1000 if hasattr(msg, 'alt') else 0.0
+                speed = msg.vel / 100 if hasattr(msg, 'vel') else 0.0
+                course = msg.cog / 100 if hasattr(msg, 'cog') else 0.0
                 gps_data = {
                     'lat': lat, 'lon': lon, 'alt': alt,
-                    'heading': heading, 'speed': speed, 'course': course,
-                    'timestamp': time.time()
+                    'heading': 0.0, 'heading_valid': False,
+                    'speed': speed, 'course': course,
+                    'timestamp': time.time(),
                 }
-                
                 with self._data_lock:
                     self.last_gps_data = gps_data
-            
-        except Exception as e:
-            print(f"Erreur lors de la collecte des données GPS: {e}")
-    
-    def _collect_attitude_data(self):
-        """Collecte les données d'attitude (méthode interne pour le thread)"""
-        if not self.is_connected():
-            return
-        
-        try:
-            # Essayer d'abord AHRS2 (plus précis)
-            attitude_msg = self.mav.recv_match(type='AHRS2', blocking=False, timeout=0.05)
-            
-            if attitude_msg:
-                roll = math.degrees(attitude_msg.roll) if hasattr(attitude_msg, 'roll') else 0.0
-                pitch = math.degrees(attitude_msg.pitch) if hasattr(attitude_msg, 'pitch') else 0.0
-                yaw = math.degrees(attitude_msg.yaw) if hasattr(attitude_msg, 'yaw') else 0.0
-                
+
+            elif msg_type == 'ATTITUDE':
+                got_attitude = True
+                roll = math.degrees(msg.roll) if hasattr(msg, 'roll') else 0.0
+                pitch = math.degrees(msg.pitch) if hasattr(msg, 'pitch') else 0.0
+                yaw = math.degrees(msg.yaw) if hasattr(msg, 'yaw') else 0.0
                 attitude_data = {
                     'roll': roll, 'pitch': pitch, 'yaw': yaw,
-                    'timestamp': time.time()
+                    'timestamp': time.time(),
                 }
-                
                 with self._data_lock:
                     self.last_attitude_data = attitude_data
-                return
-            
-            # Si pas d'AHRS2, essayer ATTITUDE
-            attitude_msg = self.mav.recv_match(type='ATTITUDE', blocking=False, timeout=0.05)
-            
-            if attitude_msg:
-                roll = math.degrees(attitude_msg.roll) if hasattr(attitude_msg, 'roll') else 0.0
-                pitch = math.degrees(attitude_msg.pitch) if hasattr(attitude_msg, 'pitch') else 0.0
-                yaw = math.degrees(attitude_msg.yaw) if hasattr(attitude_msg, 'yaw') else 0.0
-                
+
+            elif msg_type == 'AHRS2' and not got_attitude:
+                roll = math.degrees(msg.roll) if hasattr(msg, 'roll') else 0.0
+                pitch = math.degrees(msg.pitch) if hasattr(msg, 'pitch') else 0.0
+                yaw = math.degrees(msg.yaw) if hasattr(msg, 'yaw') else 0.0
                 attitude_data = {
                     'roll': roll, 'pitch': pitch, 'yaw': yaw,
-                    'timestamp': time.time()
+                    'timestamp': time.time(),
                 }
-                
                 with self._data_lock:
                     self.last_attitude_data = attitude_data
-            
-        except Exception as e:
-            print(f"Erreur lors de la collecte des données d'attitude: {e}")
     
     def get_gps_data(self) -> Optional[Dict[str, float]]:
         """Récupère les dernières données GPS collectées"""

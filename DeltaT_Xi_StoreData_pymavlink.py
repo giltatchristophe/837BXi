@@ -33,7 +33,7 @@ except ImportError:
     MAVLINK_AVAILABLE = False
     print("Warning: pymavlink not available. GPS/IMU integration disabled.")
 
-VERSIONINFO = "Xi_StoreData v1.02 Python (pymavlink GPS/IMU Integration)"
+VERSIONINFO = "Xi_StoreData v1.03 Python (pymavlink GPS/IMU Integration)"
 
 class DeltaTXiStoreData:
     def __init__(self, ip_addr="192.168.0.2", port=4040, range_m=100, gain_db=5, 
@@ -115,8 +115,9 @@ class DeltaTXiStoreData:
         # Variables GPS/IMU
         self.current_gps_data = {
             'lat': 0.0, 'lon': 0.0, 'alt': 0.0,
-            'heading': 0.0, 'roll': 0.0, 'pitch': 0.0,
-            'speed': 0.0, 'course': 0.0, 'yaw': 0.0
+            'heading': 0.0, 'heading_valid': False,
+            'roll': 0.0, 'pitch': 0.0,
+            'speed': 0.0, 'course': 0.0, 'yaw': 0.0,
         }
         
         # Buffers
@@ -168,10 +169,10 @@ class DeltaTXiStoreData:
     def get_date_time(self):
         """Obtient la date et l'heure actuelles - format exact comme dans le code C"""
         now = datetime.datetime.now()
+        self._now = now
         self.disk_date = now.strftime("%d-%b-%Y")
         self.disk_time = now.strftime("%H:%M:%S")
         self.date_time = f"{self.disk_date}  {self.disk_time}"
-        # Format exact comme dans le code C: ".%03d"
         self.clock_milliseconds_buf = f".{now.microsecond//1000:03d}"
         self.clock_sec = now.second
 
@@ -413,14 +414,15 @@ class DeltaTXiStoreData:
                 gps_data = combined_data['gps']
                 attitude_data = combined_data['attitude']
                 
-                # Mettre à jour les données GPS
                 if gps_data:
                     self.current_gps_data.update(gps_data)
-                    self.current_gps_data['course'] = gps_data['heading']
-                
-                # Mettre à jour les données d'attitude  
+                    self.current_gps_data['gps_timestamp'] = gps_data.get('timestamp', 0.0)
+
                 if attitude_data:
-                    self.current_gps_data.update(attitude_data)
+                    self.current_gps_data['pitch'] = attitude_data.get('pitch', 0.0)
+                    self.current_gps_data['roll'] = attitude_data.get('roll', 0.0)
+                    self.current_gps_data['yaw'] = attitude_data.get('yaw', 0.0)
+                    self.current_gps_data['attitude_timestamp'] = attitude_data.get('timestamp', 0.0)
                 
                 # Ajouter des informations sur la fraîcheur des données pour le debug
                 self.current_gps_data['gps_age'] = combined_data.get('gps_age', 0.0)
@@ -428,59 +430,6 @@ class DeltaTXiStoreData:
 
         except Exception as e:
             print(f"Erreur lors de la mise à jour des données GPS/IMU: {e}")
-
-    def create_external_sensor_data(self):
-        """Crée les données de capteurs externes avec le heading MAVLink"""
-        # Structure des capteurs externes selon le format IGX
-        # Format: Header + Timestamp + Data
-        
-        external_data = bytearray()
-        
-        if self.enable_mavlink and self.current_gps_data['heading'] != 0.0:
-            # Header du capteur externe (16 bytes)
-            sensor_header = bytearray(16)
-            
-            # Sensor ID (4 bytes) - Utilisons un ID unique pour MAVLink heading
-            struct.pack_into('<I', sensor_header, 0, 0x4D41564C)  # "MAVL" en ASCII
-            
-            # Data Length (4 bytes) - Taille des données qui suivent
-            data_length = 20  # Timestamp (8) + Heading (4) + Status (4) + Reserved (4)
-            struct.pack_into('<I', sensor_header, 4, data_length)
-            
-            # Sensor Type (2 bytes) - 1 = Compass/Heading
-            struct.pack_into('<H', sensor_header, 8, 1)
-            
-            # Sensor Status (2 bytes) - 1 = Valid
-            sensor_status = 1 if self.current_gps_data['heading'] != 0.0 else 0
-            struct.pack_into('<H', sensor_header, 10, sensor_status)
-            
-            # Reserved (4 bytes)
-            struct.pack_into('<I', sensor_header, 12, 0)
-            
-            # Données du capteur (20 bytes)
-            sensor_data = bytearray(20)
-            
-            # Timestamp (8 bytes) - Utiliser le timestamp du ping
-            current_time = datetime.datetime.now()
-            timestamp_ms = int(current_time.timestamp() * 1000)
-            struct.pack_into('<Q', sensor_data, 0, timestamp_ms)
-            
-            # Heading en degrés (4 bytes float)
-            struct.pack_into('<f', sensor_data, 8, self.current_gps_data['heading'])
-            
-            # Quality indicator (4 bytes) - Âge des données GPS
-            gps_age = self.current_gps_data.get('gps_age', 0.0)
-            quality = max(0, min(100, int(100 - gps_age * 10)))  # Qualité basée sur l'âge
-            struct.pack_into('<I', sensor_data, 12, quality)
-            
-            # Reserved (4 bytes)
-            struct.pack_into('<I', sensor_data, 16, 0)
-            
-            # Assembler les données complètes
-            external_data.extend(sensor_header)
-            external_data.extend(sensor_data)
-        
-        return external_data
 
     def calc_period(self):
         """Calcule la période entre les pings"""
@@ -525,8 +474,7 @@ class DeltaTXiStoreData:
         num_internal_sensor_bytes = 0
         
         # Préparer les données de capteurs externes (heading MAVLink)
-        external_sensor_data = self.create_external_sensor_data()
-        num_external_sensor_bytes = len(external_sensor_data)
+        num_external_sensor_bytes = 0
         
         num_sonar_bytes = self.total_raw_sonar_packets
         
@@ -548,13 +496,7 @@ class DeltaTXiStoreData:
         
         # Ping Timestamp - Format exact comme dans le code C
         self.get_date_time()
-        month_map = {
-            'JAN': 1, 'FEB': 2, 'MAR': 3, 'APR': 4, 'MAY': 5, 'JUN': 6,
-            'JUL': 7, 'AUG': 8, 'SEP': 9, 'OCT': 10, 'NOV': 11, 'DEC': 12
-        }
-        
-        month_str = self.disk_date[3:6]
-        month_num = month_map.get(month_str, 1)
+        month_num = self._now.month
         month_str_formatted = f"{month_num:02d}"
         
         # Format exact comme dans le code C: DDMMYYYYHHMMSSmmm0
@@ -563,10 +505,11 @@ class DeltaTXiStoreData:
         pbBuf[11] = ord(self.disk_date[1])  # D
         pbBuf[12] = ord(month_str_formatted[0])  # M
         pbBuf[13] = ord(month_str_formatted[1])  # M
-        pbBuf[14] = ord(self.disk_date[7])  # Y
-        pbBuf[15] = ord(self.disk_date[8])  # Y
-        pbBuf[16] = ord(self.disk_date[9])  # Y
-        pbBuf[17] = ord(self.disk_date[10])  # Y
+        year_str = f"{self._now.year:04d}"
+        pbBuf[14] = ord(year_str[0])  # Y
+        pbBuf[15] = ord(year_str[1])  # Y
+        pbBuf[16] = ord(year_str[2])  # Y
+        pbBuf[17] = ord(year_str[3])  # Y
         pbBuf[18] = ord(self.disk_time[0])  # H
         pbBuf[19] = ord(self.disk_time[1])  # H
         pbBuf[20] = ord(self.disk_time[3])  # M
@@ -595,11 +538,25 @@ class DeltaTXiStoreData:
         # Status bytes
         pbBuf[63] = 0x00  # Status Byte 1
         pbBuf[64] = 0     # Status Byte 2
-        # Bit 0: GPS data is valid
-        if self.current_gps_data['lat'] != 0.0 or self.current_gps_data['lon'] != 0.0:
-            pbBuf[65] = 0x01
-        else:
-            pbBuf[65] = 0x00
+        sb3 = 0x00
+        gps_age = self.current_gps_data.get('gps_age', float('inf'))
+        attitude_age = self.current_gps_data.get('attitude_age', float('inf'))
+        heading_valid = self.current_gps_data.get('heading_valid', False)
+        gps_valid = (
+            (self.current_gps_data['lat'] != 0.0 or self.current_gps_data['lon'] != 0.0)
+            and gps_age < 5.0
+        )
+        attitude_fresh = (
+            self.current_gps_data.get('attitude_timestamp', 0.0) > 0.0
+            and attitude_age < 2.0
+        )
+        if gps_valid:
+            sb3 |= 0x01
+        if attitude_fresh:
+            sb3 |= 0x02
+        if attitude_fresh and heading_valid:
+            sb3 |= 0x08
+        pbBuf[65] = sb3
         pbBuf[66:70] = b'\x00\x00\x00\x00'  # Status Bytes 4-7
         
         # Video Frame Length
@@ -705,8 +662,8 @@ class DeltaTXiStoreData:
         # Longitude (depuis GPS)
         struct.pack_into('<d', pbBuf, 402, self.current_gps_data['lon'])
         
-        # Ships Speed (depuis GPS/IMU)
-        struct.pack_into('<f', pbBuf, 410, self.current_gps_data['speed'])
+        # Ships Speed (m/s → knots per IGX spec)
+        struct.pack_into('<f', pbBuf, 410, self.current_gps_data['speed'] * 1.94384)
         
         # Ships Course (depuis GPS/IMU)
         struct.pack_into('<f', pbBuf, 414, self.current_gps_data['course'])
@@ -731,20 +688,33 @@ class DeltaTXiStoreData:
         
         # Z-Offset
         struct.pack_into('<f', pbBuf, 442, 0.0)
-        
+
+        # Legacy PRH (bytes 446-454)
+        if sb3 & 0x02:
+            prh_vals = (self.current_gps_data['pitch'],
+                        self.current_gps_data['roll'],
+                        self.current_gps_data['heading'])
+            if all(math.isfinite(v) for v in prh_vals):
+                pbBuf[446] = 4  # TSS1
+                for field_val, offset in zip(prh_vals, (447, 449, 451)):
+                    if field_val < 0.0:
+                        raw = int(field_val * 65536 / 360.0 + 65536)
+                    else:
+                        raw = int(field_val * 65536 / 360.0)
+                    struct.pack_into('<H', pbBuf, offset, raw & 0xFFFF)
+                pbBuf[453] = 0
+                pbBuf[454] = 0
+            else:
+                sb3 &= ~0x02
+                sb3 &= ~0x08
+                pbBuf[65] = sb3
+
         # Raw Sonar Data - Copier exactement comme dans le code C
         pbctr = num_ping_file_header_bytes + num_device_offset_bytes
         # Copier exactement comme dans le code C: for(i=0;i<num_sonar_bytes;i++) pbBuf[pbctr++] = RawSonarPackets[i];
         for i in range(num_sonar_bytes):
             if i < len(self.raw_sonar_packets):
                 pbBuf[pbctr + i] = self.raw_sonar_packets[i]
-        
-        # External Sensor Data - Ajouter les données de capteurs externes
-        if num_external_sensor_bytes > 0:
-            external_data_offset = num_ping_file_header_bytes + num_device_offset_bytes + num_sonar_bytes + num_internal_sensor_bytes
-            for i in range(num_external_sensor_bytes):
-                if i < len(external_sensor_data):
-                    pbBuf[external_data_offset + i] = external_sensor_data[i]
         
         # Écrire dans le fichier
         try:
@@ -760,8 +730,6 @@ class DeltaTXiStoreData:
                 attitude_age = self.current_gps_data.get('attitude_age', 0.0)
                 log_msg += f" (GPS: {self.current_gps_data['lat']:.6f}, {self.current_gps_data['lon']:.6f}, Alt: {self.current_gps_data['alt']:.1f}m)"
                 log_msg += f" [GPS âge: {gps_age:.3f}s, IMU âge: {attitude_age:.3f}s]"
-                if num_external_sensor_bytes > 0:
-                    log_msg += f" [Capteur externe: Heading {self.current_gps_data['heading']:.1f}°, {num_external_sensor_bytes} bytes]"
             
             if hasattr(self, 'gui_instance') and self.gui_instance:
                 self.gui_instance.log_message(log_msg)
