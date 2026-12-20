@@ -144,3 +144,14 @@ def test_export_tab_empty_file(tmp_path, qtbot):
         worker.start()
     assert len(finished) == 1
     assert finished[0].total_pings == 0
+
+
+def test_cloud_worker_runs(tmp_path, qtbot):
+    from cosma.postproc.workers import CloudWorker
+    igx_path, p83_path = _make_test_files(tmp_path, num_pings=2, num_beams=3)
+    worker = CloudWorker(igx_path, p83_path, max_points=500000)
+    results = []
+    worker.finished.connect(results.append)
+    with qtbot.waitSignal(worker.finished, timeout=5000):
+        worker.start()
+    assert results[0].num_pings == 2

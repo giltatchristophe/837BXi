@@ -51,3 +51,28 @@ class ExportWorker(QThread):
             self.finished.emit(stats)
         except Exception as e:
             self.error.emit(str(e))
+
+
+class CloudWorker(QThread):
+    progress = Signal(int, int)
+    finished = Signal(object)
+    error = Signal(str)
+
+    def __init__(self, igx_path: pathlib.Path, p83_path: pathlib.Path,
+                 max_points: int = 500_000, parent=None):
+        super().__init__(parent)
+        self._igx_path = pathlib.Path(igx_path)
+        self._p83_path = pathlib.Path(p83_path)
+        self._max_points = max_points
+
+    def run(self):
+        try:
+            from cosma.postproc.cloud_builder import build_cloud
+            cloud = build_cloud(
+                self._igx_path, self._p83_path,
+                max_points=self._max_points,
+                progress_callback=lambda cur, tot: self.progress.emit(cur, tot),
+            )
+            self.finished.emit(cloud)
+        except Exception as e:
+            self.error.emit(str(e))
