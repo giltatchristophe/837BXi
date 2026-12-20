@@ -1,0 +1,25 @@
+"""Main window for the post-processing GUI."""
+from PySide6.QtWidgets import QMainWindow, QTabWidget, QWidget, QVBoxLayout
+
+from cosma.postproc.skin import get_skin
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, skin_name: str = "professional"):
+        super().__init__()
+        self.setWindowTitle("COSMA DeltaT-Xi Post-Processing")
+        self.setMinimumSize(1024, 700)
+        self.setStyleSheet(get_skin(skin_name))
+
+        self.tab_widget = QTabWidget()
+        self.setCentralWidget(self.tab_widget)
+
+        self._add_placeholder("Nav Merge")
+        self._add_placeholder("CSV Export")
+        self._add_placeholder("3D Viewer")
+        self._add_placeholder("Despiking")
+
+    def _add_placeholder(self, title: str):
+        w = QWidget()
+        w.setLayout(QVBoxLayout())
+        self.tab_widget.addTab(w, title)
