@@ -27,8 +27,13 @@ class SurveyDashboard(QWidget):
         self.fan_widget = LightFanWidget()
         self.fan_widget.setVisible(False)
 
-        self._fan_toggle = QCheckBox("Sonar display")
-        self._fan_toggle.setStyleSheet("color: #aaa; font: 8pt;")
+        self._fan_toggle = QCheckBox(" Sonar Fan Display")
+        self._fan_toggle.setStyleSheet(
+            "QCheckBox { color: #00cc66; font: bold 10pt Consolas; padding: 4px; }"
+            "QCheckBox::indicator { width: 16px; height: 16px; }"
+            "QCheckBox::indicator:unchecked { border: 2px solid #00cc66; background: #1a1a2e; }"
+            "QCheckBox::indicator:checked { border: 2px solid #00cc66; background: #00cc66; }"
+        )
         self._fan_toggle.toggled.connect(self._on_fan_toggled)
 
         right_panel = QWidget()
