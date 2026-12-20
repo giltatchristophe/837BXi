@@ -83,6 +83,7 @@ def export_georeferenced_csv(
     output_path: pathlib.Path,
     skip_no_attitude: bool = False,
     verbose: bool = False,
+    progress_callback=None,
 ) -> ExportStats:
     stats = ExportStats()
 
@@ -149,6 +150,9 @@ def export_georeferenced_csv(
             stats.no_detection_beams += no_det
             writer.writerows(rows)
 
+            if progress_callback is not None:
+                progress_callback(stats.total_pings, stats.total_pings)
+
     # Drain remaining to get total counts for mismatch detection
     for _ in igx_counted:
         pass
@@ -156,6 +160,9 @@ def export_georeferenced_csv(
         pass
     stats.igx_total = igx_counted.count
     stats.p83_total = p83_counted.count
+
+    if progress_callback is not None:
+        progress_callback(stats.total_pings, stats.total_pings)
 
     if stats.igx_total != stats.p83_total:
         logger.warning(

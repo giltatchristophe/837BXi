@@ -3,6 +3,7 @@ from PySide6.QtWidgets import QMainWindow, QTabWidget, QWidget, QVBoxLayout
 
 from cosma.postproc.skin import get_skin
 from cosma.postproc.tab_merge import MergeTab
+from cosma.postproc.tab_export import ExportTab
 
 
 class MainWindow(QMainWindow):
@@ -16,7 +17,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.tab_widget)
 
         self.tab_widget.addTab(MergeTab(), "Nav Merge")
-        self._add_placeholder("CSV Export")
+        self.tab_widget.addTab(ExportTab(), "CSV Export")
         self._add_placeholder("3D Viewer")
         self._add_placeholder("Despiking")
 

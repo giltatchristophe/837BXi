@@ -102,3 +102,45 @@ def test_merge_tab_bad_file(tmp_path, qtbot):
         worker.start()
     assert len(errors) == 1
     assert "valid" in errors[0].lower() or "igx" in errors[0].lower()
+
+
+def test_export_progress_callback(tmp_path):
+    from cosma.csv_export import export_georeferenced_csv
+    igx_path, p83_path = _make_test_files(tmp_path, num_pings=3, num_beams=1)
+    out_path = tmp_path / "output.csv"
+    calls = []
+    stats = export_georeferenced_csv(igx_path, p83_path, out_path,
+                                      progress_callback=lambda cur, tot: calls.append((cur, tot)))
+    assert len(calls) >= 1
+    assert calls[-1][0] == calls[-1][1]
+
+
+def test_export_worker_runs(tmp_path, qtbot):
+    from cosma.postproc.workers import ExportWorker
+    igx_path, p83_path = _make_test_files(tmp_path, num_pings=2, num_beams=1)
+    out_path = tmp_path / "output.csv"
+    worker = ExportWorker(igx_path, p83_path, out_path)
+    results = []
+    worker.finished.connect(results.append)
+    with qtbot.waitSignal(worker.finished, timeout=5000):
+        worker.start()
+    assert results[0].processed_pings == 2
+
+
+def test_export_tab_empty_file(tmp_path, qtbot):
+    """Export of zero-ping files produces finished with zero stats, no crash."""
+    from cosma.postproc.workers import ExportWorker
+    igx_path = tmp_path / "empty.IGX"
+    igx_path.write_bytes(b"")
+    p83_path = tmp_path / "empty.83P"
+    p83_path.write_bytes(b"")
+    out_path = tmp_path / "output.csv"
+    worker = ExportWorker(igx_path, p83_path, out_path)
+    finished = []
+    worker.finished.connect(finished.append)
+    errors = []
+    worker.error.connect(errors.append)
+    with qtbot.waitSignal(worker.finished, timeout=5000):
+        worker.start()
+    assert len(finished) == 1
+    assert finished[0].total_pings == 0
