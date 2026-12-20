@@ -31,6 +31,37 @@ def test_status_byte_flags():
     assert nav.hdt_valid is False
 
 
+def test_read_ping_timestamp():
+    """Bytes 10-27 contain ASCII DDMMYYYYHHMMSSmmm0."""
+    data = bytearray(500)
+    ts_str = b"08092025153020355" + b"0"
+    data[10:28] = ts_str
+    from cosma.igx_reader import read_ping_timestamp
+    ts = read_ping_timestamp(data, 0)
+    assert ts.year == 2025
+    assert ts.month == 9
+    assert ts.day == 8
+    assert ts.hour == 15
+    assert ts.minute == 30
+    assert ts.second == 20
+    assert ts.microsecond == 355000  # 355 ms
+
+
+def test_igx_nav_data_has_timestamp(tmp_path):
+    """iterate_pings yields IGXNavData with a timestamp field."""
+    ping_size = 39312
+    data = bytearray(ping_size)
+    data[0:3] = b'IGX'
+    struct.pack_into('<I', data, 4, ping_size)
+    data[10:28] = b"08092025153020355" + b"0"
+    struct.pack_into('<d', data, 394, 48.0)
+    struct.pack_into('<d', data, 402, -3.0)
+    tmp = tmp_path / "ts.IGX"
+    tmp.write_bytes(bytes(data))
+    pings = list(iterate_pings(tmp))
+    assert pings[0][1].timestamp.month == 9
+
+
 def test_iterate_pings_dynamic_size(tmp_path):
     """IGX files can have different ping sizes (39312 or 39348).
     iterate_pings must read total_bytes from the header, not use a constant."""
