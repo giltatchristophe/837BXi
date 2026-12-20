@@ -68,3 +68,24 @@ def test_angle_gate():
     assert reject[0, 0] == True
     assert reject[0, 1] == False
     assert reject[0, 4] == True
+
+
+def test_undo_stack_limit():
+    from cosma.postproc.despike_mask import DespikeMask, _MAX_UNDO
+    mask = DespikeMask(num_pings=10, num_beams=10)
+    for i in range(_MAX_UNDO + 20):
+        mask.reject(np.array([0]), np.array([i % 10]))
+    assert len(mask._undo_stack) == _MAX_UNDO
+
+
+def test_csv_export_refuses_overwrite_input(tmp_path):
+    """export_georeferenced_csv raises ValueError if output == input."""
+    from cosma.csv_export import export_georeferenced_csv
+    igx = tmp_path / "test.IGX"
+    p83 = tmp_path / "test.83P"
+    igx.write_bytes(b"")
+    p83.write_bytes(b"")
+    with pytest.raises(ValueError, match="IGX input"):
+        export_georeferenced_csv(igx, p83, igx)
+    with pytest.raises(ValueError, match="83P input"):
+        export_georeferenced_csv(igx, p83, p83)

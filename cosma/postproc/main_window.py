@@ -22,8 +22,3 @@ class MainWindow(QMainWindow):
         self.tab_widget.addTab(ExportTab(), "CSV Export")
         self.tab_widget.addTab(ViewerTab(), "3D Viewer")
         self.tab_widget.addTab(DespikeTab(skin_name=skin_name), "Despiking")
-
-    def _add_placeholder(self, title: str):
-        w = QWidget()
-        w.setLayout(QVBoxLayout())
-        self.tab_widget.addTab(w, title)

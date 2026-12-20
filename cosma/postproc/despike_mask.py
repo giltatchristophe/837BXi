@@ -5,6 +5,9 @@ from typing import Optional
 import numpy as np
 
 
+_MAX_UNDO = 50
+
+
 class DespikeMask:
     def __init__(self, num_pings: int, num_beams: int):
         self._mask = np.zeros((num_pings, num_beams), dtype=bool)
@@ -27,14 +30,18 @@ class DespikeMask:
         return bool(self._mask[ping, beam])
 
     def reject(self, pings: np.ndarray, beams: np.ndarray):
-        self._undo_stack.append(self._mask.copy())
-        self._redo_stack.clear()
+        self._push_undo()
         self._mask[pings, beams] = True
 
     def unreject(self, pings: np.ndarray, beams: np.ndarray):
+        self._push_undo()
+        self._mask[pings, beams] = False
+
+    def _push_undo(self):
         self._undo_stack.append(self._mask.copy())
         self._redo_stack.clear()
-        self._mask[pings, beams] = False
+        if len(self._undo_stack) > _MAX_UNDO:
+            self._undo_stack.pop(0)
 
     def undo(self):
         if not self._undo_stack:

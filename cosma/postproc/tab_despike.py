@@ -104,6 +104,9 @@ class DespikeTab(QWidget):
         self._apply_range_btn = QPushButton("Range Gate")
         self._apply_range_btn.clicked.connect(self._apply_range_gate)
         btn_row.addWidget(self._apply_range_btn)
+        self._apply_angle_btn = QPushButton("Angle Gate")
+        self._apply_angle_btn.clicked.connect(self._apply_angle_gate)
+        btn_row.addWidget(self._apply_angle_btn)
         self._apply_median_btn = QPushButton("Median Filter")
         self._apply_median_btn.clicked.connect(self._apply_median)
         btn_row.addWidget(self._apply_median_btn)
@@ -180,7 +183,7 @@ class DespikeTab(QWidget):
         self._progress.setValue(0)
         self._progress.show()
         self._status.setText("Loading...")
-        self._worker = CloudWorker(self._igx_path, self._p83_path)
+        self._worker = CloudWorker(self._igx_path, self._p83_path, max_points=None)
         self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_finished)
         self._worker.error.connect(self._on_error)
@@ -197,10 +200,7 @@ class DespikeTab(QWidget):
         if cloud.num_pings > 0 and cloud.num_beams > 0:
             self._depth_array = np.full(
                 (cloud.num_pings, cloud.num_beams), np.nan, dtype=np.float32)
-            for i in range(len(cloud.depth)):
-                pi = cloud.ping_indices[i]
-                bi = cloud.beam_indices[i]
-                self._depth_array[pi, bi] = cloud.depth[i]
+            self._depth_array[cloud.ping_indices, cloud.beam_indices] = cloud.depth
             self._mask = DespikeMask(cloud.num_pings, cloud.num_beams)
         else:
             self._depth_array = np.empty((0, 0), dtype=np.float32)
@@ -259,6 +259,25 @@ class DespikeTab(QWidget):
         if len(pings) > 0:
             self._mask.reject(pings, beams)
         self._status.setText(f"Range gate: {len(pings)} beams rejected")
+        self._update_plot()
+
+    def _apply_angle_gate(self):
+        if self._cloud is None or self._mask is None:
+            return
+        angles = np.full(
+            (self._cloud.num_pings, self._cloud.num_beams), np.nan, dtype=np.float32)
+        for i in range(len(self._cloud.east)):
+            pi = self._cloud.ping_indices[i]
+            bi = self._cloud.beam_indices[i]
+            if self._cloud.depth[i] != 0:
+                angles[pi, bi] = np.degrees(
+                    np.arctan2(self._cloud.east[i], self._cloud.depth[i]))
+        reject = angle_gate(angles, self._angle_min.value(), self._angle_max.value())
+        reject[np.isnan(angles)] = False
+        pings, beams = np.where(reject)
+        if len(pings) > 0:
+            self._mask.reject(pings, beams)
+        self._status.setText(f"Angle gate: {len(pings)} beams rejected")
         self._update_plot()
 
     def _apply_median(self):

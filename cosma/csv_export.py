@@ -87,8 +87,17 @@ def export_georeferenced_csv(
 ) -> ExportStats:
     stats = ExportStats()
 
+    out_resolved = pathlib.Path(output_path).resolve()
+    if out_resolved == pathlib.Path(igx_path).resolve():
+        raise ValueError("Output path must not be the IGX input file")
+    if out_resolved == pathlib.Path(p83_path).resolve():
+        raise ValueError("Output path must not be the 83P input file")
+
     igx_counted = _CountingIter(igx_iterate(igx_path))
     p83_counted = _CountingIter(p83_iterate(p83_path))
+
+    p83_size = pathlib.Path(p83_path).stat().st_size if pathlib.Path(p83_path).exists() else 0
+    estimated_total = 0
 
     with open(output_path, 'w', newline='') as f:
         writer = csv.writer(f)
@@ -98,6 +107,8 @@ def export_georeferenced_csv(
             igx_counted, p83_counted
         ):
             stats.total_pings += 1
+            if estimated_total == 0 and hdr.total_bytes > 0:
+                estimated_total = max(1, p83_size // hdr.total_bytes)
             ping_number = stats.total_pings - 1
 
             if nav.lat == 0.0 and nav.lon == 0.0:
@@ -151,7 +162,7 @@ def export_georeferenced_csv(
             writer.writerows(rows)
 
             if progress_callback is not None:
-                progress_callback(stats.total_pings, stats.total_pings)
+                progress_callback(stats.total_pings, estimated_total if estimated_total > 0 else stats.total_pings)
 
     # Drain remaining to get total counts for mismatch detection
     for _ in igx_counted:

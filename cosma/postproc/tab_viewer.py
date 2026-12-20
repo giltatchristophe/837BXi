@@ -146,18 +146,20 @@ class ViewerTab(QWidget):
         self._load_btn.setEnabled(True)
         self._cloud = cloud
         self._mask = None
+        mask_note = ""
         if self._mask_path is not None and cloud.num_pings > 0:
             try:
                 self._mask = DespikeMask.load(
                     self._mask_path,
                     expected_pings=cloud.num_pings,
                     expected_beams=cloud.num_beams)
+                mask_note = " (mask applied)"
             except Exception as e:
-                self._status.setText(f"Mask load failed: {e}")
+                mask_note = f" — mask failed: {e}"
+                QMessageBox.warning(self, "Mask Warning", str(e))
         n = len(cloud.east)
         self._status.setText(
-            f"Loaded {n:,} points from {cloud.num_pings} pings"
-            + (" (mask applied)" if self._mask is not None else ""))
+            f"Loaded {n:,} points from {cloud.num_pings} pings{mask_note}")
         self._display_cloud()
 
     def _on_error(self, msg):

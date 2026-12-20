@@ -39,9 +39,14 @@ def build_cloud(
     processed = 0
     num_beams = 0
 
+    p83_size = pathlib.Path(p83_path).stat().st_size if pathlib.Path(p83_path).exists() else 0
+    estimated_total = 0
+
     for (igx_idx, nav), (p83_idx, hdr, ping_data) in zip(
         igx_iterate(igx_path), p83_iterate(p83_path)
     ):
+        if estimated_total == 0 and hdr.total_bytes > 0:
+            estimated_total = max(1, p83_size // hdr.total_bytes)
         if nav.lat == 0.0 and nav.lon == 0.0:
             continue
 
@@ -94,7 +99,7 @@ def build_cloud(
 
         processed += 1
         if progress_callback is not None:
-            progress_callback(processed, processed)
+            progress_callback(processed, estimated_total if estimated_total > 0 else processed)
 
     if not east_list:
         empty = np.array([], dtype=np.float32)
