@@ -1,5 +1,6 @@
 import struct
 import pathlib
+import numpy as np
 from dataclasses import dataclass
 from typing import Iterator, Tuple
 
@@ -190,3 +191,21 @@ def inject_nav_into_ping(
         struct.pack_into('<f', ping_data, 142, ext_roll)
     if ext_heading is not None:
         struct.pack_into('<f', ping_data, 146, ext_heading)
+
+
+def read_beam_profiles(
+    ping_data: bytes, header: P83PingHeader
+) -> Tuple[np.ndarray, np.ndarray]:
+    num_beams = header.num_beams
+    range_start = HEADER_SIZE
+    ranges = np.frombuffer(
+        ping_data, dtype='>u2', count=num_beams, offset=range_start
+    ).copy()
+    if header.intensity_included:
+        int_start = HEADER_SIZE + num_beams * 2
+        intensities = np.frombuffer(
+            ping_data, dtype='>u2', count=num_beams, offset=int_start
+        ).copy()
+    else:
+        intensities = np.zeros(num_beams, dtype=np.uint16)
+    return ranges, intensities

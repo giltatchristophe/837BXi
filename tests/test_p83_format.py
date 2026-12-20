@@ -99,3 +99,45 @@ def test_inject_heading_into_ping():
     assert struct.unpack_from(">H", ping, 64)[0] == orig_pitch
     assert struct.unpack_from(">H", ping, 66)[0] == orig_roll
     assert ping[256:] == matched[256:2176]
+
+
+def test_read_beam_profiles():
+    """Extract range and intensity arrays from 83P ping data."""
+    import numpy as np
+    from cosma.p83_format import read_beam_profiles
+    num_beams = 240
+    ping_data = bytearray(256 + num_beams * 4)
+    ping_data[0:3] = b'83P'
+    struct.pack_into('>H', ping_data, 4, len(ping_data))
+    struct.pack_into('>H', ping_data, 70, num_beams)
+    struct.pack_into('>H', ping_data, 72, 500)
+    ping_data[117] = 1
+    for b in range(num_beams):
+        struct.pack_into('>H', ping_data, 256 + b * 2, 1000 + b)
+        struct.pack_into('>H', ping_data, 256 + num_beams * 2 + b * 2, b)
+    hdr = read_ping_header(ping_data, 0)
+    ranges, intensities = read_beam_profiles(bytes(ping_data), hdr)
+    assert len(ranges) == 240
+    assert len(intensities) == 240
+    assert ranges[0] == 1000
+    assert ranges[239] == 1239
+    assert intensities[0] == 0
+    assert intensities[239] == 239
+
+
+def test_read_beam_profiles_no_intensity():
+    """When intensity_included=0, intensities are all zeros."""
+    import numpy as np
+    from cosma.p83_format import read_beam_profiles
+    num_beams = 240
+    ping_data = bytearray(256 + num_beams * 2)
+    ping_data[0:3] = b'83P'
+    struct.pack_into('>H', ping_data, 4, len(ping_data))
+    struct.pack_into('>H', ping_data, 70, num_beams)
+    ping_data[117] = 0
+    for b in range(num_beams):
+        struct.pack_into('>H', ping_data, 256 + b * 2, 500)
+    hdr = read_ping_header(ping_data, 0)
+    ranges, intensities = read_beam_profiles(bytes(ping_data), hdr)
+    assert len(ranges) == 240
+    assert all(intensities == 0)
