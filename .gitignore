@@ -1,3 +1,6 @@
 __pycache__/
+*.pyc
 venv/
 .superpowers/
+*.egg-info/
+exemple IGX/georef_output.csv
