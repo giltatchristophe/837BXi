@@ -742,7 +742,16 @@ class DeltaTXiStoreData:
             
             # Mettre à jour last_nBytes pour le prochain ping
             self.last_nBytes = nBytes
-                
+
+            # Send raw ping to GUI fan display (if connected)
+            if hasattr(self, 'gui_instance') and self.gui_instance:
+                try:
+                    self.gui_instance.send_raw_ping(
+                        bytes(pbBuf), float(self.range), 500, self.ping_number
+                    )
+                except (AttributeError, Exception):
+                    pass
+
         except Exception as e:
             error_msg = f"Erreur d'écriture dans le fichier: {e}"
             if hasattr(self, 'gui_instance') and self.gui_instance:

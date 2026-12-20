@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from cosma.gui.track_plotter import TrackPlotterWidget
 from cosma.gui.nav_panel import NavPanelWidget
 from cosma.gui.log_panel import LogPanel
+from cosma.gui.light_fan_widget import LightFanWidget
 from cosma.gui.adapter import GUIAdapter
 
 _POLL_INTERVAL_MS = 200
@@ -23,18 +24,20 @@ class SurveyDashboard(QWidget):
         self.track_plotter = TrackPlotterWidget()
         self.nav_panel = NavPanelWidget()
         self.log_panel = LogPanel()
+        self.fan_widget = LightFanWidget()
 
         right_panel = QWidget()
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.addWidget(self.nav_panel, stretch=6)
-        right_layout.addWidget(self.log_panel, stretch=4)
+        right_layout.addWidget(self.fan_widget, stretch=5)
+        right_layout.addWidget(self.nav_panel, stretch=3)
+        right_layout.addWidget(self.log_panel, stretch=2)
 
         splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(self.track_plotter)
         splitter.addWidget(right_panel)
-        splitter.setStretchFactor(0, 7)
-        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(0, 6)
+        splitter.setStretchFactor(1, 4)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -56,12 +59,14 @@ class SurveyDashboard(QWidget):
             try:
                 self._adapter.log_signal.disconnect(self.log_panel.append_log)
                 self._adapter.ping_signal.disconnect(self._on_ping)
+                self._adapter.raw_ping_signal.disconnect(self._on_raw_ping)
             except RuntimeError:
                 pass
         self._adapter = adapter
         if adapter is not None:
             adapter.log_signal.connect(self.log_panel.append_log)
             adapter.ping_signal.connect(self._on_ping)
+            adapter.raw_ping_signal.connect(self._on_raw_ping)
 
     def _poll_nav(self):
         if self._collector is None:
@@ -95,6 +100,9 @@ class SurveyDashboard(QWidget):
         self._ping_times.append(now)
         cutoff = now - 5.0
         self._ping_times = [t for t in self._ping_times if t > cutoff]
+
+    def _on_raw_ping(self, ping_data, range_m, data_points, ping_num):
+        self.fan_widget.update_from_raw(ping_data, range_m, data_points, ping_num)
 
     def get_ping_rate(self):
         cutoff = time.monotonic() - 5.0
