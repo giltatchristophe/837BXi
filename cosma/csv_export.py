@@ -26,14 +26,35 @@ class ExportStats:
     processed_pings: int = 0
     skipped_no_gps: int = 0
     skipped_no_heading: int = 0
+    skipped_no_attitude: int = 0
+    heading_from_course: int = 0
     total_beams: int = 0
     no_detection_beams: int = 0
+    igx_total: int = 0
+    p83_total: int = 0
+
+
+class _CountingIter:
+    """Wraps an iterator to count how many items were consumed, including
+    the extra item zip() pulls from the longer iterator before stopping."""
+    __slots__ = ('_it', 'count')
+
+    def __init__(self, it):
+        self._it = iter(it)
+        self.count = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        val = next(self._it)
+        self.count += 1
+        return val
 
 
 def _format_ping_rows(result, ts_str, ping_index):
     """Vectorized formatting of one ping's beams into CSV row strings."""
     n = len(result.depths)
-    beam_indices = np.arange(n)
 
     nan_mask = np.isnan(result.depths)
 
@@ -65,28 +86,42 @@ def export_georeferenced_csv(
 ) -> ExportStats:
     stats = ExportStats()
 
+    igx_counted = _CountingIter(igx_iterate(igx_path))
+    p83_counted = _CountingIter(p83_iterate(p83_path))
+
     with open(output_path, 'w', newline='') as f:
         writer = csv.writer(f)
         writer.writerow(CSV_COLUMNS)
 
         for (igx_idx, nav), (p83_idx, hdr, ping_data) in zip(
-            igx_iterate(igx_path), p83_iterate(p83_path)
+            igx_counted, p83_counted
         ):
             stats.total_pings += 1
             ping_number = stats.total_pings - 1
 
             if nav.lat == 0.0 and nav.lon == 0.0:
                 stats.skipped_no_gps += 1
-                logger.info("Ping %d: skipped (no GPS: lat=0, lon=0)", ping_number)
+                if verbose:
+                    logger.info("Ping %d: skipped (no GPS: lat=0, lon=0)", ping_number)
                 continue
 
-            if nav.heading_deg == 0.0 and nav.course_deg == 0.0:
-                stats.skipped_no_heading += 1
-                logger.info("Ping %d: skipped (no heading)", ping_number)
-                continue
+            heading = nav.heading_deg
+            if heading == 0.0:
+                if nav.course_deg != 0.0:
+                    heading = nav.course_deg
+                    stats.heading_from_course += 1
+                    if verbose:
+                        logger.info("Ping %d: using course %.1f as heading fallback", ping_number, heading)
+                else:
+                    stats.skipped_no_heading += 1
+                    if verbose:
+                        logger.info("Ping %d: skipped (no heading)", ping_number)
+                    continue
 
             if skip_no_attitude and nav.pitch_deg == 0.0 and nav.roll_deg == 0.0:
-                logger.info("Ping %d: skipped (no attitude)", ping_number)
+                stats.skipped_no_attitude += 1
+                if verbose:
+                    logger.info("Ping %d: skipped (no attitude)", ping_number)
                 continue
 
             ranges, intensities = read_beam_profiles(ping_data, hdr)
@@ -99,7 +134,7 @@ def export_georeferenced_csv(
                 range_resolution_mm=hdr.range_resolution_mm,
                 vessel_lat=nav.lat,
                 vessel_lon=nav.lon,
-                heading_deg=nav.heading_deg,
+                heading_deg=heading,
                 pitch_deg=nav.pitch_deg,
                 roll_deg=nav.roll_deg,
                 heave_m=nav.heave_m,
@@ -114,7 +149,18 @@ def export_georeferenced_csv(
             stats.no_detection_beams += no_det
             writer.writerows(rows)
 
-    if stats.total_pings == 0:
+    # Drain remaining to get total counts for mismatch detection
+    for _ in igx_counted:
         pass
+    for _ in p83_counted:
+        pass
+    stats.igx_total = igx_counted.count
+    stats.p83_total = p83_counted.count
+
+    if stats.igx_total != stats.p83_total:
+        logger.warning(
+            "Ping count mismatch: IGX=%d, 83P=%d. Processed %d pairs.",
+            stats.igx_total, stats.p83_total, stats.total_pings,
+        )
 
     return stats

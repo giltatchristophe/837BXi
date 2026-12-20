@@ -39,12 +39,18 @@ def main(argv=None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
+    if stats.igx_total != stats.p83_total:
+        print(f"Warning: ping count mismatch IGX={stats.igx_total}, 83P={stats.p83_total}")
     print(f"Processed {stats.processed_pings}/{stats.total_pings} pings, "
           f"{stats.total_beams} beams ({stats.no_detection_beams} no-detection)")
     if stats.skipped_no_gps:
         print(f"  Skipped {stats.skipped_no_gps} pings (no GPS)")
     if stats.skipped_no_heading:
         print(f"  Skipped {stats.skipped_no_heading} pings (no heading)")
+    if stats.heading_from_course:
+        print(f"  Used course as heading fallback: {stats.heading_from_course} pings")
+    if stats.skipped_no_attitude:
+        print(f"  Skipped {stats.skipped_no_attitude} pings (no attitude)")
     print(f"Output: {args.output}")
 
     return 0
