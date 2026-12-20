@@ -81,11 +81,7 @@ def test_undo_stack_limit():
 def test_csv_export_refuses_overwrite_input(tmp_path):
     """export_georeferenced_csv raises ValueError if output == input."""
     from cosma.csv_export import export_georeferenced_csv
-    igx = tmp_path / "test.IGX"
     p83 = tmp_path / "test.83P"
-    igx.write_bytes(b"")
     p83.write_bytes(b"")
-    with pytest.raises(ValueError, match="IGX input"):
-        export_georeferenced_csv(igx, p83, igx)
     with pytest.raises(ValueError, match="83P input"):
-        export_georeferenced_csv(igx, p83, p83)
+        export_georeferenced_csv(p83, p83)

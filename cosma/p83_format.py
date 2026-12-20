@@ -1,5 +1,6 @@
 import struct
 import pathlib
+from datetime import datetime
 import numpy as np
 from dataclasses import dataclass
 from typing import Iterator, Tuple
@@ -40,6 +41,31 @@ class P83PingHeader:
     ext_pitch_deg: float
     ext_roll_deg: float
     ext_heading_deg: float
+    lat: float
+    lon: float
+    timestamp: datetime
+
+
+def _parse_nmea_coord(raw: bytes) -> float:
+    text = raw.decode('ascii', errors='replace').strip('\x00').strip()
+    if not text:
+        return 0.0
+    try:
+        parts = text.split()
+        if len(parts) < 2:
+            return 0.0
+        hemisphere = parts[-1]
+        segs = parts[0].split('.')
+        if len(segs) < 3:
+            return 0.0
+        deg = int(segs[0])
+        minutes = float(segs[1] + '.' + segs[2])
+        value = deg + minutes / 60.0
+        if hemisphere in ('S', 'W'):
+            value = -value
+        return value
+    except (ValueError, IndexError):
+        return 0.0
 
 
 def read_ping_header(data: bytes, offset: int = 0) -> P83PingHeader:
@@ -93,6 +119,16 @@ def read_ping_header(data: bytes, offset: int = 0) -> P83PingHeader:
     sonar_type = data[offset + 156]
     serial_number = struct.unpack_from('>H', data, offset + 157)[0]
 
+    lat = _parse_nmea_coord(data[offset + 33:offset + 47])
+    lon = _parse_nmea_coord(data[offset + 48:offset + 63])
+
+    date_raw = data[offset + 8:offset + 19].decode('ascii', errors='replace').strip('\x00').strip()
+    time_raw = data[offset + 20:offset + 28].decode('ascii', errors='replace').strip('\x00').strip()
+    try:
+        timestamp = datetime.strptime(f"{date_raw} {time_raw}", "%d-%b-%Y %H:%M:%S")
+    except (ValueError, TypeError):
+        timestamp = datetime(1970, 1, 1)
+
     return P83PingHeader(
         magic=magic,
         version=version,
@@ -125,6 +161,9 @@ def read_ping_header(data: bytes, offset: int = 0) -> P83PingHeader:
         ext_pitch_deg=ext_pitch_deg,
         ext_roll_deg=ext_roll_deg,
         ext_heading_deg=ext_heading_deg,
+        lat=lat,
+        lon=lon,
+        timestamp=timestamp,
     )
 
 

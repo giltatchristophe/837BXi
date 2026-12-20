@@ -23,10 +23,25 @@ def _make_test_files(tmp_path, num_pings=2, num_beams=3,
         struct.pack_into('<f', igx_data, off + 422, 1.0)  # pitch
         struct.pack_into('<f', igx_data, off + 426, 1.0)  # roll
 
+    def _to_nmea_lat(lat_val):
+        hem = 'N' if lat_val >= 0 else 'S'
+        lat_val = abs(lat_val)
+        deg = int(lat_val)
+        minutes = (lat_val - deg) * 60.0
+        return f"{deg:02d}.{minutes:08.5f} {hem}".encode('ascii')
+
+    def _to_nmea_lon(lon_val):
+        hem = 'E' if lon_val >= 0 else 'W'
+        lon_val = abs(lon_val)
+        deg = int(lon_val)
+        minutes = (lon_val - deg) * 60.0
+        return f"{deg:03d}.{minutes:08.5f} {hem}".encode('ascii')
+
     p83_data = bytearray(p83_ping_size * num_pings)
     for i in range(num_pings):
         off = i * p83_ping_size
         p83_data[off:off + 3] = b'83P'
+        p83_data[off + 3] = 12
         struct.pack_into('>H', p83_data, off + 4, p83_ping_size)
         struct.pack_into('>H', p83_data, off + 70, num_beams)
         struct.pack_into('>H', p83_data, off + 72, 500)
@@ -34,6 +49,14 @@ def _make_test_files(tmp_path, num_pings=2, num_beams=3,
         struct.pack_into('>H', p83_data, off + 76, 15000)
         p83_data[off + 78] = 100
         p83_data[off + 117] = 1
+        lat_bytes = _to_nmea_lat(lat)
+        lon_bytes = _to_nmea_lon(lon)
+        p83_data[off + 33:off + 33 + len(lat_bytes)] = lat_bytes
+        p83_data[off + 48:off + 48 + len(lon_bytes)] = lon_bytes
+        heading_raw = int(heading * 10) | 0x8000
+        struct.pack_into('>H', p83_data, off + 68, heading_raw)
+        struct.pack_into('>H', p83_data, off + 64, 900 | 0x8000)
+        struct.pack_into('>H', p83_data, off + 66, 900 | 0x8000)
         for b in range(num_beams):
             struct.pack_into('>H', p83_data, off + 256 + b * 2, 5000)
             struct.pack_into('>H', p83_data, off + 256 + num_beams * 2 + b * 2, 128)
@@ -106,10 +129,10 @@ def test_merge_tab_bad_file(tmp_path, qtbot):
 
 def test_export_progress_callback(tmp_path):
     from cosma.csv_export import export_georeferenced_csv
-    igx_path, p83_path = _make_test_files(tmp_path, num_pings=3, num_beams=1)
+    _, p83_path = _make_test_files(tmp_path, num_pings=3, num_beams=1)
     out_path = tmp_path / "output.csv"
     calls = []
-    stats = export_georeferenced_csv(igx_path, p83_path, out_path,
+    stats = export_georeferenced_csv(p83_path, out_path,
                                       progress_callback=lambda cur, tot: calls.append((cur, tot)))
     assert len(calls) >= 1
     assert calls[-1][0] == calls[-1][1]
@@ -117,9 +140,9 @@ def test_export_progress_callback(tmp_path):
 
 def test_export_worker_runs(tmp_path, qtbot):
     from cosma.postproc.workers import ExportWorker
-    igx_path, p83_path = _make_test_files(tmp_path, num_pings=2, num_beams=1)
+    _, p83_path = _make_test_files(tmp_path, num_pings=2, num_beams=1)
     out_path = tmp_path / "output.csv"
-    worker = ExportWorker(igx_path, p83_path, out_path)
+    worker = ExportWorker(p83_path, out_path)
     results = []
     worker.finished.connect(results.append)
     with qtbot.waitSignal(worker.finished, timeout=5000):
@@ -130,12 +153,10 @@ def test_export_worker_runs(tmp_path, qtbot):
 def test_export_tab_empty_file(tmp_path, qtbot):
     """Export of zero-ping files produces finished with zero stats, no crash."""
     from cosma.postproc.workers import ExportWorker
-    igx_path = tmp_path / "empty.IGX"
-    igx_path.write_bytes(b"")
     p83_path = tmp_path / "empty.83P"
     p83_path.write_bytes(b"")
     out_path = tmp_path / "output.csv"
-    worker = ExportWorker(igx_path, p83_path, out_path)
+    worker = ExportWorker(p83_path, out_path)
     finished = []
     worker.finished.connect(finished.append)
     errors = []
@@ -148,8 +169,8 @@ def test_export_tab_empty_file(tmp_path, qtbot):
 
 def test_cloud_worker_runs(tmp_path, qtbot):
     from cosma.postproc.workers import CloudWorker
-    igx_path, p83_path = _make_test_files(tmp_path, num_pings=2, num_beams=3)
-    worker = CloudWorker(igx_path, p83_path, max_points=500000)
+    _, p83_path = _make_test_files(tmp_path, num_pings=2, num_beams=3)
+    worker = CloudWorker(p83_path, max_points=500000)
     results = []
     worker.finished.connect(results.append)
     with qtbot.waitSignal(worker.finished, timeout=5000):

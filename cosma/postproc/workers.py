@@ -29,11 +29,10 @@ class ExportWorker(QThread):
     finished = Signal(object)
     error = Signal(str)
 
-    def __init__(self, igx_path: pathlib.Path, p83_path: pathlib.Path,
+    def __init__(self, p83_path: pathlib.Path,
                  output_path: pathlib.Path, skip_no_attitude: bool = False,
                  verbose: bool = False, parent=None):
         super().__init__(parent)
-        self._igx_path = pathlib.Path(igx_path)
         self._p83_path = pathlib.Path(p83_path)
         self._output_path = pathlib.Path(output_path)
         self._skip_no_attitude = skip_no_attitude
@@ -43,7 +42,7 @@ class ExportWorker(QThread):
         try:
             from cosma.csv_export import export_georeferenced_csv
             stats = export_georeferenced_csv(
-                self._igx_path, self._p83_path, self._output_path,
+                self._p83_path, self._output_path,
                 skip_no_attitude=self._skip_no_attitude,
                 verbose=self._verbose,
                 progress_callback=lambda cur, tot: self.progress.emit(cur, tot),
@@ -58,10 +57,9 @@ class CloudWorker(QThread):
     finished = Signal(object)
     error = Signal(str)
 
-    def __init__(self, igx_path: pathlib.Path, p83_path: pathlib.Path,
+    def __init__(self, p83_path: pathlib.Path,
                  max_points: int = 500_000, parent=None):
         super().__init__(parent)
-        self._igx_path = pathlib.Path(igx_path)
         self._p83_path = pathlib.Path(p83_path)
         self._max_points = max_points
 
@@ -69,7 +67,7 @@ class CloudWorker(QThread):
         try:
             from cosma.postproc.cloud_builder import build_cloud
             cloud = build_cloud(
-                self._igx_path, self._p83_path,
+                self._p83_path,
                 max_points=self._max_points,
                 progress_callback=lambda cur, tot: self.progress.emit(cur, tot),
             )

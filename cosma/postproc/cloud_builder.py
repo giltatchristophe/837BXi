@@ -1,10 +1,9 @@
-"""Build local-coordinate point clouds from paired IGX + 83P files."""
+"""Build local-coordinate point clouds from a 83P file."""
 import pathlib
 from dataclasses import dataclass
 
 import numpy as np
 
-from cosma.igx_reader import iterate_pings as igx_iterate
 from cosma.p83_format import iterate_pings as p83_iterate, read_beam_profiles
 from cosma.georef import georeference_ping, EARTH_RADIUS_M
 
@@ -22,7 +21,6 @@ class CloudData:
 
 
 def build_cloud(
-    igx_path: pathlib.Path,
     p83_path: pathlib.Path,
     max_points: int = 500_000,
     progress_callback=None,
@@ -42,27 +40,29 @@ def build_cloud(
     p83_size = pathlib.Path(p83_path).stat().st_size if pathlib.Path(p83_path).exists() else 0
     estimated_total = 0
 
-    for (igx_idx, nav), (p83_idx, hdr, ping_data) in zip(
-        igx_iterate(igx_path), p83_iterate(p83_path)
-    ):
+    for p83_idx, hdr, ping_data in p83_iterate(p83_path):
         if estimated_total == 0 and hdr.total_bytes > 0:
             estimated_total = max(1, p83_size // hdr.total_bytes)
-        if nav.lat == 0.0 and nav.lon == 0.0:
+
+        if hdr.lat == 0.0 and hdr.lon == 0.0:
             continue
 
-        heading = nav.heading_deg
+        heading = hdr.heading_deg if hdr.heading_valid else 0.0
         if heading == 0.0:
-            if nav.course_deg != 0.0:
-                heading = nav.course_deg
+            if hdr.course_deg != 0.0:
+                heading = hdr.course_deg
             else:
                 continue
 
         if ref_lat is None:
-            ref_lat = nav.lat
-            ref_lon = nav.lon
+            ref_lat = hdr.lat
+            ref_lon = hdr.lon
 
         ranges, intensities = read_beam_profiles(ping_data, hdr)
         num_beams = len(ranges)
+
+        pitch = hdr.pitch_deg if hdr.pitch_valid else 0.0
+        roll = hdr.roll_deg if hdr.roll_valid else 0.0
 
         result = georeference_ping(
             beam_ranges=ranges,
@@ -70,12 +70,12 @@ def build_cloud(
             start_angle_raw=hdr.start_angle_raw,
             angle_increment_raw=hdr.angle_increment_raw,
             range_resolution_mm=hdr.range_resolution_mm,
-            vessel_lat=nav.lat,
-            vessel_lon=nav.lon,
+            vessel_lat=hdr.lat,
+            vessel_lon=hdr.lon,
             heading_deg=heading,
-            pitch_deg=nav.pitch_deg,
-            roll_deg=nav.roll_deg,
-            heave_m=nav.heave_m,
+            pitch_deg=pitch,
+            roll_deg=roll,
+            heave_m=hdr.heave_m,
         )
 
         valid = ~np.isnan(result.depths)

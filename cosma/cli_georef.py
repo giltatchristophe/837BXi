@@ -9,9 +9,9 @@ from cosma.csv_export import export_georeferenced_csv
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="Export georeferenced CSV from paired IGX + 83P files.",
+        description="Export georeferenced CSV from a 83P file.",
     )
-    parser.add_argument("--igx", required=True, type=pathlib.Path, help="Path to IGX file")
+    parser.add_argument("--igx", type=pathlib.Path, help="(Ignored, kept for backward compatibility)")
     parser.add_argument("--p83", required=True, type=pathlib.Path, help="Path to 83P file")
     parser.add_argument("--output", required=True, type=pathlib.Path, help="Output CSV path")
     parser.add_argument("--skip-no-attitude", action="store_true", help="Skip pings with no attitude data")
@@ -22,16 +22,13 @@ def main(argv=None) -> int:
     if args.verbose:
         logging.basicConfig(level=logging.DEBUG)
 
-    if not args.igx.exists():
-        print(f"Error: IGX file not found: {args.igx}", file=sys.stderr)
-        return 2
     if not args.p83.exists():
         print(f"Error: 83P file not found: {args.p83}", file=sys.stderr)
         return 2
 
     try:
         stats = export_georeferenced_csv(
-            args.igx, args.p83, args.output,
+            args.p83, args.output,
             skip_no_attitude=args.skip_no_attitude,
             verbose=args.verbose,
         )
@@ -39,8 +36,6 @@ def main(argv=None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    if stats.igx_total != stats.p83_total:
-        print(f"Warning: ping count mismatch IGX={stats.igx_total}, 83P={stats.p83_total}")
     print(f"Processed {stats.processed_pings}/{stats.total_pings} pings, "
           f"{stats.total_beams} beams ({stats.no_detection_beams} no-detection)")
     if stats.skipped_no_gps:

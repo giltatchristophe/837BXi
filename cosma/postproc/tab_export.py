@@ -1,4 +1,4 @@
-"""CSV Export tab — georeferenced CSV from paired IGX + 83P files."""
+"""CSV Export tab — georeferenced CSV from a 83P file."""
 import pathlib
 
 import numpy as np
@@ -14,7 +14,6 @@ from cosma.postproc.despike_mask import DespikeMask
 class ExportTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._igx_path = None
         self._p83_path = None
         self._out_path = None
         self._mask_path = None
@@ -23,14 +22,6 @@ class ExportTab(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-
-        self._igx_btn = QPushButton("Select IGX file")
-        self._igx_label = QLabel("No file selected")
-        row = QHBoxLayout()
-        row.addWidget(self._igx_btn)
-        row.addWidget(self._igx_label, 1)
-        layout.addLayout(row)
-        self._igx_btn.clicked.connect(self._select_igx)
 
         self._p83_btn = QPushButton("Select 83P file")
         self._p83_label = QLabel("No file selected")
@@ -79,14 +70,6 @@ class ExportTab(QWidget):
 
         layout.addStretch()
 
-    def _select_igx(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select IGX file", "", "IGX Files (*.IGX *.igx);;All Files (*)")
-        if path:
-            self._igx_path = pathlib.Path(path)
-            self._igx_label.setText(self._igx_path.name)
-            self._check_ready()
-
     def _select_p83(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Select 83P file", "", "83P Files (*.83P *.83p);;All Files (*)")
@@ -112,8 +95,7 @@ class ExportTab(QWidget):
 
     def _check_ready(self):
         self._export_btn.setEnabled(
-            self._igx_path is not None
-            and self._p83_path is not None
+            self._p83_path is not None
             and self._out_path is not None
         )
 
@@ -124,7 +106,7 @@ class ExportTab(QWidget):
         self._result_label.setText("Exporting...")
 
         self._worker = ExportWorker(
-            self._igx_path, self._p83_path, self._out_path,
+            self._p83_path, self._out_path,
             skip_no_attitude=self._skip_att_cb.isChecked(),
             verbose=self._verbose_cb.isChecked(),
         )

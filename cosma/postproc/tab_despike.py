@@ -19,7 +19,6 @@ from cosma.postproc.despike_filters import range_gate, angle_gate, median_filter
 class DespikeTab(QWidget):
     def __init__(self, skin_name: str = "professional", parent=None):
         super().__init__(parent)
-        self._igx_path = None
         self._p83_path = None
         self._worker = None
         self._cloud = None
@@ -36,12 +35,6 @@ class DespikeTab(QWidget):
         # File selectors
         file_grp = QGroupBox("Files")
         file_lay = QVBoxLayout(file_grp)
-        self._igx_btn = QPushButton("Select IGX")
-        self._igx_label = QLabel("—")
-        file_lay.addWidget(self._igx_btn)
-        file_lay.addWidget(self._igx_label)
-        self._igx_btn.clicked.connect(self._select_igx)
-
         self._p83_btn = QPushButton("Select 83P")
         self._p83_label = QLabel("—")
         file_lay.addWidget(self._p83_btn)
@@ -158,14 +151,6 @@ class DespikeTab(QWidget):
 
         outer.addLayout(right, 1)
 
-    def _select_igx(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select IGX", "", "IGX Files (*.IGX *.igx);;All (*)")
-        if path:
-            self._igx_path = pathlib.Path(path)
-            self._igx_label.setText(self._igx_path.name)
-            self._check_ready()
-
     def _select_p83(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Select 83P", "", "83P Files (*.83P *.83p);;All (*)")
@@ -175,15 +160,14 @@ class DespikeTab(QWidget):
             self._check_ready()
 
     def _check_ready(self):
-        self._load_btn.setEnabled(
-            self._igx_path is not None and self._p83_path is not None)
+        self._load_btn.setEnabled(self._p83_path is not None)
 
     def _start_load(self):
         self._load_btn.setEnabled(False)
         self._progress.setValue(0)
         self._progress.show()
         self._status.setText("Loading...")
-        self._worker = CloudWorker(self._igx_path, self._p83_path, max_points=None)
+        self._worker = CloudWorker(self._p83_path, max_points=None)
         self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_finished)
         self._worker.error.connect(self._on_error)

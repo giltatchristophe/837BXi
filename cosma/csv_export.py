@@ -1,4 +1,4 @@
-"""CSV export pipeline — pairs IGX navigation with 83P beam profiles,
+"""CSV export pipeline — reads 83P beam profiles and embedded navigation,
 drives the georeferencing engine, and writes streaming CSV output."""
 import csv
 import logging
@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cosma.igx_reader import iterate_pings as igx_iterate
 from cosma.p83_format import iterate_pings as p83_iterate, read_beam_profiles
 from cosma.georef import georeference_ping
 
@@ -30,26 +29,7 @@ class ExportStats:
     heading_from_course: int = 0
     total_beams: int = 0
     no_detection_beams: int = 0
-    igx_total: int = 0
     p83_total: int = 0
-
-
-class _CountingIter:
-    """Wraps an iterator to count how many items were consumed, including
-    the extra item zip() pulls from the longer iterator before stopping."""
-    __slots__ = ('_it', 'count')
-
-    def __init__(self, it):
-        self._it = iter(it)
-        self.count = 0
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        val = next(self._it)
-        self.count += 1
-        return val
 
 
 def _format_ping_rows(result, ts_str, ping_index):
@@ -78,7 +58,6 @@ def _format_ping_rows(result, ts_str, ping_index):
 
 
 def export_georeferenced_csv(
-    igx_path: pathlib.Path,
     p83_path: pathlib.Path,
     output_path: pathlib.Path,
     skip_no_attitude: bool = False,
@@ -88,13 +67,8 @@ def export_georeferenced_csv(
     stats = ExportStats()
 
     out_resolved = pathlib.Path(output_path).resolve()
-    if out_resolved == pathlib.Path(igx_path).resolve():
-        raise ValueError("Output path must not be the IGX input file")
     if out_resolved == pathlib.Path(p83_path).resolve():
         raise ValueError("Output path must not be the 83P input file")
-
-    igx_counted = _CountingIter(igx_iterate(igx_path))
-    p83_counted = _CountingIter(p83_iterate(p83_path))
 
     p83_size = pathlib.Path(p83_path).stat().st_size if pathlib.Path(p83_path).exists() else 0
     estimated_total = 0
@@ -103,24 +77,22 @@ def export_georeferenced_csv(
         writer = csv.writer(f)
         writer.writerow(CSV_COLUMNS)
 
-        for (igx_idx, nav), (p83_idx, hdr, ping_data) in zip(
-            igx_counted, p83_counted
-        ):
+        for p83_idx, hdr, ping_data in p83_iterate(p83_path):
             stats.total_pings += 1
             if estimated_total == 0 and hdr.total_bytes > 0:
                 estimated_total = max(1, p83_size // hdr.total_bytes)
             ping_number = stats.total_pings - 1
 
-            if nav.lat == 0.0 and nav.lon == 0.0:
+            if hdr.lat == 0.0 and hdr.lon == 0.0:
                 stats.skipped_no_gps += 1
                 if verbose:
                     logger.info("Ping %d: skipped (no GPS: lat=0, lon=0)", ping_number)
                 continue
 
-            heading = nav.heading_deg
+            heading = hdr.heading_deg if hdr.heading_valid else 0.0
             if heading == 0.0:
-                if nav.course_deg != 0.0:
-                    heading = nav.course_deg
+                if hdr.course_deg != 0.0:
+                    heading = hdr.course_deg
                     stats.heading_from_course += 1
                     if verbose:
                         logger.info("Ping %d: using course %.1f as heading fallback", ping_number, heading)
@@ -130,7 +102,10 @@ def export_georeferenced_csv(
                         logger.info("Ping %d: skipped (no heading)", ping_number)
                     continue
 
-            if skip_no_attitude and nav.pitch_deg == 0.0 and nav.roll_deg == 0.0:
+            pitch = hdr.pitch_deg if hdr.pitch_valid else 0.0
+            roll = hdr.roll_deg if hdr.roll_valid else 0.0
+
+            if skip_no_attitude and pitch == 0.0 and roll == 0.0:
                 stats.skipped_no_attitude += 1
                 if verbose:
                     logger.info("Ping %d: skipped (no attitude)", ping_number)
@@ -144,15 +119,15 @@ def export_georeferenced_csv(
                 start_angle_raw=hdr.start_angle_raw,
                 angle_increment_raw=hdr.angle_increment_raw,
                 range_resolution_mm=hdr.range_resolution_mm,
-                vessel_lat=nav.lat,
-                vessel_lon=nav.lon,
+                vessel_lat=hdr.lat,
+                vessel_lon=hdr.lon,
                 heading_deg=heading,
-                pitch_deg=nav.pitch_deg,
-                roll_deg=nav.roll_deg,
-                heave_m=nav.heave_m,
+                pitch_deg=pitch,
+                roll_deg=roll,
+                heave_m=hdr.heave_m,
             )
 
-            ts_str = nav.timestamp.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3]
+            ts_str = hdr.timestamp.strftime('%Y-%m-%dT%H:%M:%S')
             stats.processed_pings += 1
             num_beams = len(result.depths)
             stats.total_beams += num_beams
@@ -164,21 +139,9 @@ def export_georeferenced_csv(
             if progress_callback is not None:
                 progress_callback(stats.total_pings, estimated_total if estimated_total > 0 else stats.total_pings)
 
-    # Drain remaining to get total counts for mismatch detection
-    for _ in igx_counted:
-        pass
-    for _ in p83_counted:
-        pass
-    stats.igx_total = igx_counted.count
-    stats.p83_total = p83_counted.count
+    stats.p83_total = stats.total_pings
 
     if progress_callback is not None:
         progress_callback(stats.total_pings, stats.total_pings)
-
-    if stats.igx_total != stats.p83_total:
-        logger.warning(
-            "Ping count mismatch: IGX=%d, 83P=%d. Processed %d pairs.",
-            stats.igx_total, stats.p83_total, stats.total_pings,
-        )
 
     return stats
