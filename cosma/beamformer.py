@@ -122,11 +122,15 @@ class Beamformer:
         range_resolution_mm = 2
         beam_ranges = np.round(peak_range_m / (range_resolution_mm / 1000.0)).astype(np.uint16)
 
-        # Peak intensity at the detected range
+        # Peak intensity at the detected range (amplitude, scaled to 0-255)
         beam_intensities = np.zeros(self.config.num_beams, dtype=np.uint16)
-        for b in range(self.config.num_beams):
-            raw_power = beam_output[peak_samples[b], b]
-            beam_intensities[b] = min(65535, int(np.sqrt(raw_power)))
+        peak_amp = np.array([
+            np.sqrt(beam_output[peak_samples[b], b]) for b in range(self.config.num_beams)
+        ])
+        amp_max = peak_amp.max()
+        if amp_max > 0:
+            scaled = (peak_amp / amp_max * 255.0)
+            beam_intensities = np.clip(scaled, 0, 255).astype(np.uint16)
 
         return BeamformedPing(
             beam_ranges=beam_ranges,
