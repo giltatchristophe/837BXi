@@ -1,12 +1,14 @@
 """CSV Export tab — georeferenced CSV from paired IGX + 83P files."""
 import pathlib
 
+import numpy as np
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QLabel, QProgressBar, QFileDialog, QMessageBox, QCheckBox,
 )
 
 from cosma.postproc.workers import ExportWorker
+from cosma.postproc.despike_mask import DespikeMask
 
 
 class ExportTab(QWidget):
@@ -15,6 +17,7 @@ class ExportTab(QWidget):
         self._igx_path = None
         self._p83_path = None
         self._out_path = None
+        self._mask_path = None
         self._worker = None
         self._setup_ui()
 
@@ -44,6 +47,14 @@ class ExportTab(QWidget):
         row.addWidget(self._out_label, 1)
         layout.addLayout(row)
         self._out_btn.clicked.connect(self._select_output)
+
+        self._mask_btn = QPushButton("Despike mask (optional)")
+        self._mask_label = QLabel("No mask")
+        row = QHBoxLayout()
+        row.addWidget(self._mask_btn)
+        row.addWidget(self._mask_label, 1)
+        layout.addLayout(row)
+        self._mask_btn.clicked.connect(self._select_mask)
 
         opts = QHBoxLayout()
         self._skip_att_cb = QCheckBox("Skip pings without attitude")
@@ -91,6 +102,13 @@ class ExportTab(QWidget):
             self._out_path = pathlib.Path(path)
             self._out_label.setText(self._out_path.name)
             self._check_ready()
+
+    def _select_mask(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select despike mask", "", "NPZ Files (*.npz);;All Files (*)")
+        if path:
+            self._mask_path = pathlib.Path(path)
+            self._mask_label.setText(self._mask_path.name)
 
     def _check_ready(self):
         self._export_btn.setEnabled(

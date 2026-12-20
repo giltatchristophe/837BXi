@@ -162,3 +162,12 @@ def test_despike_tab_creates(qtbot):
     tab = DespikeTab(skin_name="professional")
     qtbot.addWidget(tab)
     assert tab.plot_widget is not None
+
+
+def test_app_launches(qtbot):
+    from cosma.postproc.main_window import MainWindow
+    win = MainWindow(skin_name="wc3")
+    qtbot.addWidget(win)
+    assert win.tab_widget.count() == 4
+    import sys
+    assert "pymavlink" not in sys.modules

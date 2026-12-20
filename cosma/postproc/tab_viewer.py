@@ -16,6 +16,7 @@ except ImportError:
     _HAS_GL = False
 
 from cosma.postproc.workers import CloudWorker
+from cosma.postproc.despike_mask import DespikeMask
 
 
 class ViewerTab(QWidget):
@@ -23,6 +24,8 @@ class ViewerTab(QWidget):
         super().__init__(parent)
         self._igx_path = None
         self._p83_path = None
+        self._mask_path = None
+        self._mask = None
         self._worker = None
         self._cloud = None
         self._scatter = None
@@ -46,6 +49,14 @@ class ViewerTab(QWidget):
         row.addWidget(self._p83_label, 1)
         layout.addLayout(row)
         self._p83_btn.clicked.connect(self._select_p83)
+
+        self._mask_btn = QPushButton("Despike mask (optional)")
+        self._mask_label = QLabel("No mask")
+        row = QHBoxLayout()
+        row.addWidget(self._mask_btn)
+        row.addWidget(self._mask_label, 1)
+        layout.addLayout(row)
+        self._mask_btn.clicked.connect(self._select_mask)
 
         ctrl = QHBoxLayout()
         self._load_btn = QPushButton("Load")
@@ -99,6 +110,13 @@ class ViewerTab(QWidget):
             self._p83_label.setText(self._p83_path.name)
             self._check_ready()
 
+    def _select_mask(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select despike mask", "", "NPZ Files (*.npz);;All Files (*)")
+        if path:
+            self._mask_path = pathlib.Path(path)
+            self._mask_label.setText(self._mask_path.name)
+
     def _check_ready(self):
         self._load_btn.setEnabled(
             self._igx_path is not None and self._p83_path is not None)
@@ -127,9 +145,19 @@ class ViewerTab(QWidget):
         self._progress.hide()
         self._load_btn.setEnabled(True)
         self._cloud = cloud
+        self._mask = None
+        if self._mask_path is not None and cloud.num_pings > 0:
+            try:
+                self._mask = DespikeMask.load(
+                    self._mask_path,
+                    expected_pings=cloud.num_pings,
+                    expected_beams=cloud.num_beams)
+            except Exception as e:
+                self._status.setText(f"Mask load failed: {e}")
         n = len(cloud.east)
         self._status.setText(
-            f"Loaded {n:,} points from {cloud.num_pings} pings")
+            f"Loaded {n:,} points from {cloud.num_pings} pings"
+            + (" (mask applied)" if self._mask is not None else ""))
         self._display_cloud()
 
     def _on_error(self, msg):
@@ -182,6 +210,11 @@ class ViewerTab(QWidget):
         colors[:, 0] = norm
         colors[:, 2] = 1.0 - norm
         colors[:, 3] = 1.0
+
+        if self._mask is not None:
+            rejected = self._mask.mask[c.ping_indices, c.beam_indices]
+            colors[rejected] = [1.0, 0.2, 0.2, 0.3]
+
         return colors
 
     def _recolor(self):
