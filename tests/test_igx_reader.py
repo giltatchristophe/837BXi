@@ -1,4 +1,5 @@
 import pathlib
+import struct
 from cosma.igx_reader import read_ping_nav, iterate_pings, IGX_PING_SIZE
 
 REF_IGX = pathlib.Path("exemple IGX/20250811-174022-0001.IGX")
@@ -28,3 +29,22 @@ def test_status_byte_flags():
     assert nav.gps_valid is True
     assert nav.prh_valid is False
     assert nav.hdt_valid is False
+
+
+def test_iterate_pings_dynamic_size(tmp_path):
+    """IGX files can have different ping sizes (39312 or 39348).
+    iterate_pings must read total_bytes from the header, not use a constant."""
+    ping_size = 39348
+    data = bytearray(ping_size * 2)
+    for i in range(2):
+        off = i * ping_size
+        data[off:off + 3] = b'IGX'
+        struct.pack_into('<I', data, off + 4, ping_size)
+        struct.pack_into('<d', data, off + 394, 48.0 + i * 0.001)
+        struct.pack_into('<d', data, off + 402, -3.0)
+    tmp = tmp_path / "dynamic.IGX"
+    tmp.write_bytes(bytes(data))
+    pings = list(iterate_pings(tmp))
+    assert len(pings) == 2
+    assert abs(pings[0][1].lat - 48.0) < 1e-6
+    assert abs(pings[1][1].lat - 48.001) < 1e-6

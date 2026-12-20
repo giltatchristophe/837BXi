@@ -63,8 +63,15 @@ def read_ping_nav(data: bytes, offset: int = 0) -> IGXNavData:
 
 def iterate_pings(filepath: pathlib.Path) -> Iterator[Tuple[int, IGXNavData]]:
     data = filepath.read_bytes()
-    num_pings = len(data) // IGX_PING_SIZE
-    for i in range(num_pings):
-        off = i * IGX_PING_SIZE
-        nav = read_ping_nav(data, off)
-        yield (i, nav)
+    offset = 0
+    ping_index = 0
+    while offset + 8 <= len(data):
+        if data[offset:offset + 3] != b'IGX':
+            break
+        ping_size = struct.unpack_from('<I', data, offset + 4)[0]
+        if ping_size < 434 or offset + ping_size > len(data):
+            break
+        nav = read_ping_nav(data, offset)
+        yield (ping_index, nav)
+        offset += ping_size
+        ping_index += 1
