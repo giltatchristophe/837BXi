@@ -57,6 +57,10 @@ class SurveyDashboard(QWidget):
         self.fan_widget.setVisible(checked)
         if self._adapter is not None:
             self._adapter.fan_enabled = checked
+            if checked:
+                self._adapter.start_fan_poll()
+            else:
+                self._adapter.stop_fan_poll()
 
     def set_collector(self, collector):
         self._collector = collector
@@ -70,15 +74,18 @@ class SurveyDashboard(QWidget):
             try:
                 self._adapter.log_signal.disconnect(self.log_panel.append_log)
                 self._adapter.ping_signal.disconnect(self._on_ping)
-                self._adapter.raw_ping_signal.disconnect(self._on_raw_ping)
+                self._adapter.fan_update.disconnect(self._on_raw_ping)
+                self._adapter.stop_fan_poll()
             except RuntimeError:
                 pass
         self._adapter = adapter
         if adapter is not None:
             adapter.log_signal.connect(self.log_panel.append_log)
             adapter.ping_signal.connect(self._on_ping)
-            adapter.raw_ping_signal.connect(self._on_raw_ping)
+            adapter.fan_update.connect(self._on_raw_ping)
             adapter.fan_enabled = self._fan_toggle.isChecked()
+            if self._fan_toggle.isChecked():
+                adapter.start_fan_poll()
 
     def _poll_nav(self):
         if self._collector is None:
