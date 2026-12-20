@@ -102,12 +102,13 @@ class Beamformer:
         # Beamform: (data_points, 16) @ (16, num_beams) → (data_points, num_beams)
         beam_output = np.abs(complex_ch @ self._steering.T.conj()) ** 2
 
-        # Range smoothing for stable peak detection
-        if self.config.range_smooth_samples > 1:
-            from scipy.ndimage import uniform_filter1d
-            beam_output = uniform_filter1d(
-                beam_output, size=self.config.range_smooth_samples, axis=0
-            )
+        # Range smoothing for stable peak detection (numpy-only, no scipy)
+        k = self.config.range_smooth_samples
+        if k > 1:
+            kernel = np.ones(k, dtype=beam_output.dtype) / k
+            padded = np.pad(beam_output, ((k // 2, k // 2), (0, 0)), mode='edge')
+            for col in range(beam_output.shape[1]):
+                beam_output[:, col] = np.convolve(padded[:, col], kernel, mode='valid')[:beam_output.shape[0]]
 
         # Peak detection (skip transmit blast)
         skip = self.config.skip_samples
