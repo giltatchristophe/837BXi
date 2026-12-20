@@ -91,6 +91,32 @@ def test_export_skips_no_gps_but_keeps_equator(tmp_path):
     assert stats.processed_pings == 2
 
 
+def test_export_skips_no_heading(tmp_path):
+    """Ping with heading=0 AND course=0 → skipped."""
+    from cosma.csv_export import export_georeferenced_csv
+    igx_ping_size = 39312
+    num_beams = 1
+    p83_ping_size = 256 + num_beams * 4
+
+    igx_data = bytearray(igx_ping_size * 2)
+    _make_igx_ping(igx_data, 0, igx_ping_size, 48.0, -3.0, 0.0)   # heading=0, course=0 → skip
+    _make_igx_ping(igx_data, 1, igx_ping_size, 48.0, -3.0, 90.0)  # heading=90 → keep
+
+    p83_data = bytearray(p83_ping_size * 2)
+    for i in range(2):
+        _make_p83_ping(p83_data, i, p83_ping_size, num_beams)
+
+    igx_path = tmp_path / "test.IGX"
+    igx_path.write_bytes(bytes(igx_data))
+    p83_path = tmp_path / "test.83P"
+    p83_path.write_bytes(bytes(p83_data))
+    out_path = tmp_path / "output.csv"
+
+    stats = export_georeferenced_csv(igx_path, p83_path, out_path)
+    assert stats.skipped_no_heading == 1
+    assert stats.processed_pings == 1
+
+
 def test_export_ping_count_mismatch(tmp_path):
     """IGX has 3 pings, 83P has 2. Process 2, no crash."""
     from cosma.csv_export import export_georeferenced_csv

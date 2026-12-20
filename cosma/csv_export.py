@@ -5,6 +5,8 @@ import logging
 import pathlib
 from dataclasses import dataclass
 
+import numpy as np
+
 from cosma.igx_reader import iterate_pings as igx_iterate
 from cosma.p83_format import iterate_pings as p83_iterate, read_beam_profiles
 from cosma.georef import georeference_ping
@@ -28,6 +30,32 @@ class ExportStats:
     no_detection_beams: int = 0
 
 
+def _format_ping_rows(result, ts_str, ping_index):
+    """Vectorized formatting of one ping's beams into CSV row strings."""
+    n = len(result.depths)
+    beam_indices = np.arange(n)
+
+    nan_mask = np.isnan(result.depths)
+
+    lats_s = np.where(nan_mask, '', [f'{v:.8f}' for v in result.lats])
+    lons_s = np.where(nan_mask, '', [f'{v:.8f}' for v in result.lons])
+    depths_s = np.where(nan_mask, '', [f'{v:.4f}' for v in result.depths])
+    heave_s = f'{result.heave_m:.4f}'
+    intensities_s = [f'{v:.0f}' for v in result.intensities]
+    across_s = np.where(nan_mask, '', [f'{v:.4f}' for v in result.across_tracks])
+    slant_s = np.where(nan_mask, '', [f'{v:.4f}' for v in result.slant_ranges])
+    angles_s = [f'{v:.2f}' for v in result.beam_angles]
+
+    rows = []
+    for b in range(n):
+        rows.append([
+            ts_str, ping_index, b,
+            lats_s[b], lons_s[b], depths_s[b], heave_s,
+            intensities_s[b], across_s[b], slant_s[b], angles_s[b],
+        ])
+    return rows, int(nan_mask.sum())
+
+
 def export_georeferenced_csv(
     igx_path: pathlib.Path,
     p83_path: pathlib.Path,
@@ -37,32 +65,28 @@ def export_georeferenced_csv(
 ) -> ExportStats:
     stats = ExportStats()
 
-    igx_pings = list(igx_iterate(igx_path))
-    p83_pings = list(p83_iterate(p83_path))
-
-    num_pings = min(len(igx_pings), len(p83_pings))
-    stats.total_pings = num_pings
-
-    if num_pings == 0:
-        output_path.write_text('')
-        return stats
-
-    if len(igx_pings) != len(p83_pings):
-        logger.warning(
-            "Ping count mismatch: IGX=%d, 83P=%d. Processing %d.",
-            len(igx_pings), len(p83_pings), num_pings,
-        )
-
     with open(output_path, 'w', newline='') as f:
         writer = csv.writer(f)
         writer.writerow(CSV_COLUMNS)
 
-        for i in range(num_pings):
-            _, nav = igx_pings[i]
-            _, hdr, ping_data = p83_pings[i]
+        for (igx_idx, nav), (p83_idx, hdr, ping_data) in zip(
+            igx_iterate(igx_path), p83_iterate(p83_path)
+        ):
+            stats.total_pings += 1
+            ping_number = stats.total_pings - 1
 
             if nav.lat == 0.0 and nav.lon == 0.0:
                 stats.skipped_no_gps += 1
+                logger.info("Ping %d: skipped (no GPS: lat=0, lon=0)", ping_number)
+                continue
+
+            if nav.heading_deg == 0.0 and nav.course_deg == 0.0:
+                stats.skipped_no_heading += 1
+                logger.info("Ping %d: skipped (no heading)", ping_number)
+                continue
+
+            if skip_no_attitude and nav.pitch_deg == 0.0 and nav.roll_deg == 0.0:
+                logger.info("Ping %d: skipped (no attitude)", ping_number)
                 continue
 
             ranges, intensities = read_beam_profiles(ping_data, hdr)
@@ -86,23 +110,11 @@ def export_georeferenced_csv(
             num_beams = len(result.depths)
             stats.total_beams += num_beams
 
-            import numpy as np
-            no_det = int(np.isnan(result.depths).sum())
+            rows, no_det = _format_ping_rows(result, ts_str, ping_number)
             stats.no_detection_beams += no_det
+            writer.writerows(rows)
 
-            for b in range(num_beams):
-                writer.writerow([
-                    ts_str,
-                    i,
-                    b,
-                    f'{result.lats[b]:.8f}' if not np.isnan(result.lats[b]) else '',
-                    f'{result.lons[b]:.8f}' if not np.isnan(result.lons[b]) else '',
-                    f'{result.depths[b]:.4f}' if not np.isnan(result.depths[b]) else '',
-                    f'{result.heave_m:.4f}',
-                    f'{result.intensities[b]:.0f}',
-                    f'{result.across_tracks[b]:.4f}' if not np.isnan(result.across_tracks[b]) else '',
-                    f'{result.slant_ranges[b]:.4f}' if not np.isnan(result.slant_ranges[b]) else '',
-                    f'{result.beam_angles[b]:.2f}',
-                ])
+    if stats.total_pings == 0:
+        pass
 
     return stats

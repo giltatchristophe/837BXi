@@ -60,23 +60,16 @@ def georeference_ping(
     across_tracks[zero_mask] = np.nan
     slant_ranges[zero_mask] = np.nan
 
-    # Geographic offset: rotate across-track by heading
+    # Along-track from pitch: forward displacement = depth * tan(pitch)
+    along_tracks = depths * np.tan(np.radians(pitch_deg))
+    along_tracks[zero_mask] = np.nan
+
+    # Rotate across-track and along-track by heading into (east, north)
+    # Starboard direction at heading θ: (cos θ, -sin θ) in (east, north)
+    # Forward direction at heading θ: (sin θ, cos θ) in (east, north)
     heading_rad = np.radians(heading_deg)
-    # across_track positive = starboard
-    # heading 0° = north: starboard = east → lon offset
-    # dx_east = across_track * cos(heading)   (starboard at heading 0° → east)
-    # Actually: across-track perpendicular to heading
-    # If heading=0 (north), starboard is east: dx=across, dy=0
-    # If heading=90 (east), starboard is south: dx=0, dy=-across
-    # General: dx = across * sin(heading + 90°) = across * cos(heading)
-    #          dy = across * cos(heading + 90°) = -across * sin(heading)
-    # Wait — let me think carefully:
-    # Heading is clockwise from north.
-    # Starboard is 90° clockwise from heading.
-    # Starboard direction: (sin(heading+90°), cos(heading+90°)) = (cos(heading), -sin(heading))
-    # So: dx_east = across * cos(heading), dy_north = across * (-sin(heading))
-    dx_east = across_tracks * np.cos(heading_rad)
-    dy_north = -across_tracks * np.sin(heading_rad)
+    dx_east = across_tracks * np.cos(heading_rad) + along_tracks * np.sin(heading_rad)
+    dy_north = -across_tracks * np.sin(heading_rad) + along_tracks * np.cos(heading_rad)
 
     # Convert metre offsets to lat/lon
     lat_rad = np.radians(vessel_lat)

@@ -93,6 +93,23 @@ def test_heading_rotates_across_track():
     assert result.lats[0] > 48.0, "Port beam with east heading should be north of vessel"
 
 
+def test_pitch_adds_along_track():
+    """Non-zero pitch produces along-track displacement: along = depth * tan(pitch)."""
+    from cosma.georef import georeference_ping
+    ranges = np.array([5000], dtype=np.uint16)  # 10m slant at nadir
+    intensities = np.array([100], dtype=np.uint16)
+    result = georeference_ping(
+        beam_ranges=ranges, beam_intensities=intensities,
+        start_angle_raw=18000, angle_increment_raw=0, range_resolution_mm=2,
+        vessel_lat=48.0, vessel_lon=-3.0,
+        heading_deg=0.0, pitch_deg=5.0, roll_deg=0.0, heave_m=0.0,
+    )
+    expected_along = 10.0 * math.tan(math.radians(5.0))  # ~0.875m
+    # At heading=0 (north), along-track is forward=north, so lat should increase
+    lat_offset_m = (result.lats[0] - 48.0) * math.radians(1.0) * 6_371_000.0
+    assert abs(lat_offset_m - expected_along) < 0.01, f"Along-track offset {lat_offset_m:.4f}m, expected {expected_along:.4f}m"
+
+
 def test_multi_beam_480():
     """480 beams across 120° sector, vectorized computation."""
     from cosma.georef import georeference_ping
