@@ -1,13 +1,16 @@
-"""IGX → 83P conversion tab — replay IGX through native beamformer."""
+"""IGX -> 83P conversion tab with real-time sonar fan display."""
 import pathlib
 import time
 
+import numpy as np
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QLabel, QProgressBar, QFileDialog, QMessageBox,
+    QLabel, QProgressBar, QFileDialog, QMessageBox, QSplitter,
 )
+from PySide6.QtCore import Qt
 
 from cosma.postproc.workers import ConvertWorker
+from cosma.postproc.fan_widget import FanWidget
 
 
 class ConvertTab(QWidget):
@@ -22,12 +25,16 @@ class ConvertTab(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
 
+        ctrl = QWidget()
+        ctrl_layout = QVBoxLayout(ctrl)
+        ctrl_layout.setContentsMargins(0, 0, 0, 0)
+
         self._igx_btn = QPushButton("Select IGX file")
         self._igx_label = QLabel("No file selected")
         row = QHBoxLayout()
         row.addWidget(self._igx_btn)
         row.addWidget(self._igx_label, 1)
-        layout.addLayout(row)
+        ctrl_layout.addLayout(row)
         self._igx_btn.clicked.connect(self._select_igx)
 
         self._out_btn = QPushButton("Output 83P path")
@@ -35,22 +42,26 @@ class ConvertTab(QWidget):
         row = QHBoxLayout()
         row.addWidget(self._out_btn)
         row.addWidget(self._out_label, 1)
-        layout.addLayout(row)
+        ctrl_layout.addLayout(row)
         self._out_btn.clicked.connect(self._select_output)
+
+        self._convert_btn = QPushButton("Convert IGX -> 83P")
+        self._convert_btn.setEnabled(False)
+        ctrl_layout.addWidget(self._convert_btn)
+        self._convert_btn.clicked.connect(self._start_convert)
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 100)
-        layout.addWidget(self._progress)
+        ctrl_layout.addWidget(self._progress)
 
         self._status = QLabel("Ready")
-        layout.addWidget(self._status)
+        ctrl_layout.addWidget(self._status)
 
-        self._convert_btn = QPushButton("Convert IGX → 83P")
-        self._convert_btn.setEnabled(False)
-        layout.addWidget(self._convert_btn)
-        self._convert_btn.clicked.connect(self._start_convert)
+        layout.addWidget(ctrl)
 
-        layout.addStretch()
+        self._fan = FanWidget()
+        self._fan.setMinimumHeight(350)
+        layout.addWidget(self._fan, 1)
 
     def _select_igx(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -84,6 +95,7 @@ class ConvertTab(QWidget):
 
         self._worker = ConvertWorker(self._igx_path, self._out_path)
         self._worker.progress.connect(self._on_progress)
+        self._worker.ping_result.connect(self._on_ping_result)
         self._worker.finished.connect(self._on_finished)
         self._worker.error.connect(self._on_error)
         self._worker.start()
@@ -97,13 +109,20 @@ class ConvertTab(QWidget):
                 rate = current / elapsed
                 remaining = (total - current) / rate
                 self._status.setText(
-                    f"Ping {current}/{total} — {rate:.0f} pings/s — ~{remaining:.0f}s remaining"
+                    f"Ping {current}/{total} - {rate:.0f} pings/s - ~{remaining:.0f}s remaining"
                 )
+
+    def _on_ping_result(self, ranges, intensities, range_m, ping_num):
+        if isinstance(ranges, np.ndarray) and len(ranges) > 0:
+            self._fan.update_ping(
+                ranges, intensities,
+                range_m=range_m, ping_number=ping_num
+            )
 
     def _on_finished(self, result_path):
         elapsed = time.monotonic() - self._start_time
         self._progress.setValue(100)
-        self._status.setText(f"Done in {elapsed:.1f}s — {result_path}")
+        self._status.setText(f"Done in {elapsed:.1f}s - {result_path}")
         self._convert_btn.setEnabled(True)
         QMessageBox.information(
             self, "Conversion Complete",

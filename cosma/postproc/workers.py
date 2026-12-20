@@ -54,6 +54,7 @@ class ExportWorker(QThread):
 
 class ConvertWorker(QThread):
     progress = Signal(int, int)
+    ping_result = Signal(object, object, float, int)  # ranges, intensities, range_m, ping_num
     finished = Signal(object)
     error = Signal(str)
 
@@ -65,14 +66,18 @@ class ConvertWorker(QThread):
 
     def run(self):
         try:
-            from cosma.igx_to_p83 import convert_igx_to_p83
-            result = convert_igx_to_p83(
+            from cosma.igx_to_p83 import convert_igx_to_p83_with_display
+            result = convert_igx_to_p83_with_display(
                 self._igx_path, self._output_path,
                 progress_callback=lambda cur, tot: self.progress.emit(cur, tot),
+                ping_callback=self._on_ping,
             )
             self.finished.emit(result)
         except Exception as e:
             self.error.emit(str(e))
+
+    def _on_ping(self, ranges, intensities, range_m, ping_num):
+        self.ping_result.emit(ranges, intensities, range_m, ping_num)
 
 
 class CloudWorker(QThread):

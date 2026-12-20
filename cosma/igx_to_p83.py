@@ -215,6 +215,74 @@ def convert_igx_to_p83(
     return output_path
 
 
+def convert_igx_to_p83_with_display(
+    igx_path: pathlib.Path,
+    output_path: Optional[pathlib.Path] = None,
+    config: Optional[BeamformerConfig] = None,
+    include_intensity: bool = True,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
+    ping_callback: Optional[Callable] = None,
+) -> pathlib.Path:
+    """Like convert_igx_to_p83 but also calls ping_callback with beam data for display."""
+    igx_path = pathlib.Path(igx_path)
+    if output_path is None:
+        output_path = igx_path.with_suffix('.83P')
+    output_path = pathlib.Path(output_path)
+
+    data = igx_path.read_bytes()
+    if len(data) < 8 or data[:3] != b'IGX':
+        raise ValueError(f"Not a valid IGX file: {igx_path}")
+
+    ping_size = struct.unpack_from('<I', data, 4)[0]
+    n_pings = len(data) // ping_size
+
+    range_m, data_points, frequency_khz = _read_sonar_params(data, 0)
+    range_resolution_mm = 2
+
+    if config is None:
+        config = BeamformerConfig()
+    beamformer = Beamformer(config)
+
+    angle_step = config.sector_deg / config.num_beams
+    start_angle_deg = -config.sector_deg / 2 + angle_step / 2
+
+    with open(output_path, 'wb') as out:
+        for i in range(n_pings):
+            offset = i * ping_size
+            ping_data = data[offset:offset + ping_size]
+            nav = read_ping_nav(data, offset)
+
+            result = beamformer.beamform_ping(
+                ping_data, range_m=range_m, data_points=data_points
+            )
+
+            ranges = result.beam_ranges.copy()
+            intensities = result.beam_intensities.copy()
+
+            hdr = _build_83p_header(
+                nav=nav, ping_number=i + 1,
+                num_beams=config.num_beams, samples_per_beam=data_points,
+                sector_deg=config.sector_deg, start_angle_deg=start_angle_deg,
+                range_m=range_m, frequency_khz=frequency_khz,
+                sound_velocity_mps=nav.sound_velocity_mps if nav.sound_velocity_mps > 0 else 1500.0,
+                range_resolution_mm=range_resolution_mm,
+                include_intensity=include_intensity, serial_number=0,
+            )
+
+            out.write(hdr)
+            out.write(ranges.astype('>u2').tobytes())
+            if include_intensity:
+                out.write(intensities.astype('>u2').tobytes())
+
+            if progress_callback and (i % 100 == 0 or i == n_pings - 1):
+                progress_callback(i + 1, n_pings)
+
+            if ping_callback and i % 10 == 0:
+                ping_callback(ranges, intensities, range_m, i + 1)
+
+    return output_path
+
+
 def _read_sonar_params(data: bytes, ping_offset: int):
     from cosma.beamformer import _RAW_SECTION_OFFSET
     preq_offset = ping_offset + _RAW_SECTION_OFFSET + 128
