@@ -15,6 +15,7 @@ class GUIAdapter(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._is_running = True
+        self.fan_enabled = False
 
     @property
     def is_running(self):

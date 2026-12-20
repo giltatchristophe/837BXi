@@ -743,12 +743,13 @@ class DeltaTXiStoreData:
             # Mettre à jour last_nBytes pour le prochain ping
             self.last_nBytes = nBytes
 
-            # Send raw ping to GUI fan display (if connected)
+            # Send raw ping to GUI fan display (optional, disabled by default)
             if hasattr(self, 'gui_instance') and self.gui_instance:
                 try:
-                    self.gui_instance.send_raw_ping(
-                        bytes(pbBuf), float(self.range), 500, self.ping_number
-                    )
+                    if getattr(self.gui_instance, 'fan_enabled', False):
+                        self.gui_instance.send_raw_ping(
+                            bytes(pbBuf), float(self.range), 500, self.ping_number
+                        )
                 except (AttributeError, Exception):
                     pass
 

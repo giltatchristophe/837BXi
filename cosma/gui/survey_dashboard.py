@@ -1,7 +1,7 @@
 import time
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSplitter
+from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QCheckBox
 from PySide6.QtCore import Qt
 
 from cosma.gui.track_plotter import TrackPlotterWidget
@@ -25,10 +25,16 @@ class SurveyDashboard(QWidget):
         self.nav_panel = NavPanelWidget()
         self.log_panel = LogPanel()
         self.fan_widget = LightFanWidget()
+        self.fan_widget.setVisible(False)
+
+        self._fan_toggle = QCheckBox("Sonar display")
+        self._fan_toggle.setStyleSheet("color: #aaa; font: 8pt;")
+        self._fan_toggle.toggled.connect(self._on_fan_toggled)
 
         right_panel = QWidget()
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.addWidget(self._fan_toggle)
         right_layout.addWidget(self.fan_widget, stretch=5)
         right_layout.addWidget(self.nav_panel, stretch=3)
         right_layout.addWidget(self.log_panel, stretch=2)
@@ -36,8 +42,8 @@ class SurveyDashboard(QWidget):
         splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(self.track_plotter)
         splitter.addWidget(right_panel)
-        splitter.setStretchFactor(0, 6)
-        splitter.setStretchFactor(1, 4)
+        splitter.setStretchFactor(0, 7)
+        splitter.setStretchFactor(1, 3)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -46,6 +52,11 @@ class SurveyDashboard(QWidget):
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(_POLL_INTERVAL_MS)
         self._poll_timer.timeout.connect(self._poll_nav)
+
+    def _on_fan_toggled(self, checked):
+        self.fan_widget.setVisible(checked)
+        if self._adapter is not None:
+            self._adapter.fan_enabled = checked
 
     def set_collector(self, collector):
         self._collector = collector
@@ -67,6 +78,7 @@ class SurveyDashboard(QWidget):
             adapter.log_signal.connect(self.log_panel.append_log)
             adapter.ping_signal.connect(self._on_ping)
             adapter.raw_ping_signal.connect(self._on_raw_ping)
+            adapter.fan_enabled = self._fan_toggle.isChecked()
 
     def _poll_nav(self):
         if self._collector is None:
