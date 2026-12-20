@@ -60,6 +60,7 @@ def test_merge_no_nav_preserves_existing_flags():
 
     igx_ping = bytearray(39312)
     igx_ping[0:3] = b"IGX"
+    struct.pack_into('<I', igx_ping, 4, 39312)
     igx_ping[65] = 0x00  # no nav
     igx_data = bytes(igx_ping) * 2
 
@@ -104,6 +105,7 @@ def test_merge_partial_nav_preserves_roll():
 
     igx_ping = bytearray(39312)
     igx_ping[0:3] = b"IGX"
+    struct.pack_into('<I', igx_ping, 4, 39312)
     igx_ping[65] = 0x01  # GPS valid, PRH not valid
     struct.pack_into("<f", igx_ping, 418, 142.0)  # heading
     igx_data = bytes(igx_ping)
@@ -155,6 +157,7 @@ def test_merge_validates_magic_bytes():
 
     igx_data = bytearray(39312)
     igx_data[0:3] = b"IGX"
+    struct.pack_into('<I', igx_data, 4, 39312)
 
     with tempfile.NamedTemporaryFile(suffix=".83P", delete=False) as f83:
         pathlib.Path(f83.name).write_bytes(bad_p83)
@@ -184,6 +187,7 @@ def test_merge_ping_count_mismatch_raises():
 
     igx_ping = bytearray(39312)
     igx_ping[0:3] = b"IGX"
+    struct.pack_into('<I', igx_ping, 4, 39312)
     igx_data = bytes(igx_ping) * 2
 
     with tempfile.NamedTemporaryFile(suffix=".83P", delete=False) as f83:
