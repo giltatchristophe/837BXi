@@ -155,3 +155,10 @@ def test_cloud_worker_runs(tmp_path, qtbot):
     with qtbot.waitSignal(worker.finished, timeout=5000):
         worker.start()
     assert results[0].num_pings == 2
+
+
+def test_despike_tab_creates(qtbot):
+    from cosma.postproc.tab_despike import DespikeTab
+    tab = DespikeTab(skin_name="professional")
+    qtbot.addWidget(tab)
+    assert tab.plot_widget is not None

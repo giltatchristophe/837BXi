@@ -5,6 +5,7 @@ from cosma.postproc.skin import get_skin
 from cosma.postproc.tab_merge import MergeTab
 from cosma.postproc.tab_export import ExportTab
 from cosma.postproc.tab_viewer import ViewerTab
+from cosma.postproc.tab_despike import DespikeTab
 
 
 class MainWindow(QMainWindow):
@@ -20,7 +21,7 @@ class MainWindow(QMainWindow):
         self.tab_widget.addTab(MergeTab(), "Nav Merge")
         self.tab_widget.addTab(ExportTab(), "CSV Export")
         self.tab_widget.addTab(ViewerTab(), "3D Viewer")
-        self._add_placeholder("Despiking")
+        self.tab_widget.addTab(DespikeTab(skin_name=skin_name), "Despiking")
 
     def _add_placeholder(self, title: str):
         w = QWidget()
