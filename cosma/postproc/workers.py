@@ -52,6 +52,29 @@ class ExportWorker(QThread):
             self.error.emit(str(e))
 
 
+class ConvertWorker(QThread):
+    progress = Signal(int, int)
+    finished = Signal(object)
+    error = Signal(str)
+
+    def __init__(self, igx_path: pathlib.Path,
+                 output_path: pathlib.Path, parent=None):
+        super().__init__(parent)
+        self._igx_path = pathlib.Path(igx_path)
+        self._output_path = pathlib.Path(output_path)
+
+    def run(self):
+        try:
+            from cosma.igx_to_p83 import convert_igx_to_p83
+            result = convert_igx_to_p83(
+                self._igx_path, self._output_path,
+                progress_callback=lambda cur, tot: self.progress.emit(cur, tot),
+            )
+            self.finished.emit(result)
+        except Exception as e:
+            self.error.emit(str(e))
+
+
 class CloudWorker(QThread):
     progress = Signal(int, int)
     finished = Signal(object)

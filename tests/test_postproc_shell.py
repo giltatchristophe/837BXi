@@ -92,7 +92,7 @@ def test_main_window_creates(qtbot):
     from cosma.postproc.main_window import MainWindow
     win = MainWindow(skin_name="professional")
     qtbot.addWidget(win)
-    assert win.tab_widget.count() == 4
+    assert win.tab_widget.count() == 5
     assert win.windowTitle() == "COSMA DeltaT-Xi Post-Processing"
 
 
@@ -189,6 +189,6 @@ def test_app_launches(qtbot):
     from cosma.postproc.main_window import MainWindow
     win = MainWindow(skin_name="wc3")
     qtbot.addWidget(win)
-    assert win.tab_widget.count() == 4
+    assert win.tab_widget.count() == 5
     import sys
     assert "pymavlink" not in sys.modules

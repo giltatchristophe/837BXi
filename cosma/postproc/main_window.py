@@ -2,6 +2,7 @@
 from PySide6.QtWidgets import QMainWindow, QTabWidget, QWidget, QVBoxLayout
 
 from cosma.postproc.skin import get_skin
+from cosma.postproc.tab_convert import ConvertTab
 from cosma.postproc.tab_merge import MergeTab
 from cosma.postproc.tab_export import ExportTab
 from cosma.postproc.tab_viewer import ViewerTab
@@ -18,6 +19,7 @@ class MainWindow(QMainWindow):
         self.tab_widget = QTabWidget()
         self.setCentralWidget(self.tab_widget)
 
+        self.tab_widget.addTab(ConvertTab(), "IGX → 83P")
         self.tab_widget.addTab(MergeTab(), "Nav Merge")
         self.tab_widget.addTab(ExportTab(), "CSV Export")
         self.tab_widget.addTab(ViewerTab(), "3D Viewer")
